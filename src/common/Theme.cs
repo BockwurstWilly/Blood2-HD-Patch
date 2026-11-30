@@ -1,33 +1,42 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace Blood2HD
 {
     /// <summary>
-    /// The Cabal's Chicago, 2028: soot-black panels, dried-blood red, bone-coloured text.
-    /// Shared by launcher and setup.
+    /// Software as it looked in 1998, dressed for the Cabal: Windows 98 bevels, group frames and tick boxes
+    /// in soot, rust and dried blood. Shared by launcher and setup.
     /// </summary>
     static class Theme
     {
-        public static readonly Color Back = Color.FromArgb(10, 8, 8);
-        public static readonly Color Panel = Color.FromArgb(24, 17, 16);
-        public static readonly Color PanelLight = Color.FromArgb(38, 27, 25);
-        public static readonly Color Border = Color.FromArgb(92, 46, 40);
-        public static readonly Color Text = Color.FromArgb(228, 216, 198);
-        public static readonly Color TextDim = Color.FromArgb(156, 136, 122);
-        public static readonly Color Accent = Color.FromArgb(120, 18, 16);
-        public static readonly Color AccentDark = Color.FromArgb(58, 8, 8);
-        public static readonly Color AccentLight = Color.FromArgb(222, 92, 72);
-        public static readonly Color Brass = Color.FromArgb(204, 172, 122);
+        public static readonly Color Back = Color.FromArgb(27, 21, 19);         // window and pages
+        public static readonly Color Panel = Back;
+        public static readonly Color Face = Color.FromArgb(42, 34, 32);         // button face
+        public static readonly Color FaceHover = Color.FromArgb(52, 42, 39);
+        public static readonly Color Light = Color.FromArgb(138, 116, 104);     // bevel highlight
+        public static readonly Color Mid = Color.FromArgb(94, 78, 72);          // inner highlight, etched line
+        public static readonly Color Shade = Color.FromArgb(18, 13, 12);        // inner shadow
+        public static readonly Color Field = Color.FromArgb(13, 9, 9);          // lists, combo boxes, text fields
+        public static readonly Color PanelLight = Field;
+        public static readonly Color Border = Mid;
+        public static readonly Color Text = Color.FromArgb(217, 204, 180);
+        public static readonly Color TextDim = Color.FromArgb(154, 138, 118);
+        public static readonly Color TextOff = Color.FromArgb(106, 92, 85);
+        public static readonly Color Accent = Color.FromArgb(110, 11, 16);      // default button
+        public static readonly Color AccentDark = Color.FromArgb(78, 10, 14);   // selected page, selection
+        public static readonly Color AccentLight = Color.FromArgb(224, 53, 61); // values
+        public static readonly Color Brass = Color.FromArgb(230, 214, 173);     // group titles
         public static readonly Color Good = Color.FromArgb(128, 184, 120);
         public static readonly Color Warn = Color.FromArgb(214, 160, 60);
 
         public const string Credits = "Made by BockwurstWilly using Claude";
 
-        // the largest window (the launcher: 880 x 720 + title bar) has to fit the screen's work area
-        const float TallestForm = 720, WidestForm = 900;
+        // the largest window (the launcher: 884 x 710 with its own title bar) has to fit the screen's work area
+        const float TallestForm = 712, WidestForm = 900;
 
         static float Dpi()
         {
@@ -62,15 +71,15 @@ namespace Blood2HD
         /// </summary>
         public static readonly float Fit = GetFit();
 
-        public static readonly Font Body = new Font("Segoe UI", 9.5f * Fit);
-        public static readonly Font Small = new Font("Segoe UI", 8.5f * Fit);
-        public static readonly Font Bold = new Font("Segoe UI Semibold", 9.5f * Fit);
-        public static readonly Font Type = new Font("Courier New", 9f * Fit, FontStyle.Bold);
+        // Tahoma: the face of Windows 98 dialogs, on every Windows since
+        public static readonly Font Body = new Font("Tahoma", 9.75f * Fit);
+        public static readonly Font Small = new Font("Tahoma", 8.25f * Fit);
+        public static readonly Font Bold = new Font("Tahoma", 9.75f * Fit, FontStyle.Bold);
 
         /// <summary>A font size in points for this screen (see Fit).</summary>
         public static float Pt(float size) { return size * Fit; }
 
-        /// <summary>Serif display face for titles and navigation.</summary>
+        /// <summary>Serif display face for dialog titles.</summary>
         public static Font Display(float size, FontStyle style = FontStyle.Bold)
         {
             size *= Fit;
@@ -98,30 +107,7 @@ namespace Blood2HD
 
         public static ComboBox Combo(int width)
         {
-            var cb = new ComboBox
-            {
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = PanelLight,
-                ForeColor = Text,
-                Font = Body,
-                Width = width,
-                DrawMode = DrawMode.OwnerDrawFixed,
-                ItemHeight = Body.Height + 6,
-            };
-            // with visual styles a DropDownList ignores BackColor and stays white: draw the items ourselves
-            cb.DrawItem += (o, e) =>
-            {
-                bool face = (e.State & DrawItemState.ComboBoxEdit) != 0;
-                bool sel = (e.State & DrawItemState.Selected) != 0 && !face;
-                using (var b = new SolidBrush(sel ? Accent : PanelLight))
-                    e.Graphics.FillRectangle(b, e.Bounds);
-                if (e.Index >= 0)
-                    TextRenderer.DrawText(e.Graphics, cb.Items[e.Index].ToString(), cb.Font,
-                        new Rectangle(e.Bounds.X + 4, e.Bounds.Y, e.Bounds.Width - 4, e.Bounds.Height),
-                        cb.Enabled ? Text : TextDim, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-            };
-            return cb;
+            return new RetroCombo { Width = width };
         }
 
         /// <summary>Screen DPI / 96 (times Fit): layouts are written for 96 DPI and scaled once after building.</summary>
@@ -151,7 +137,7 @@ namespace Blood2HD
 
         public static RetroButton Button(string text, bool primary = false)
         {
-            return new RetroButton { Text = text, Primary = primary, Font = primary ? Display(10.5f) : Body };
+            return new RetroButton { Text = text, Primary = primary, Font = primary ? Bold : Body };
         }
 
         /// <summary>
@@ -164,13 +150,25 @@ namespace Blood2HD
                 form.Scale(new SizeF(Scale, Scale));
         }
 
-        /// <summary>An image embedded in the executable (res/...), or null.</summary>
-        public static Control Logo(Rectangle bounds, Color back, string resource)
+        static readonly Dictionary<string, Image> images = new Dictionary<string, Image>();
+
+        /// <summary>An image embedded in the executable (res/...), or null. Loaded once, kept for the run.</summary>
+        public static Image Res(string name)
         {
-            var s = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream(resource);
-            if (s == null)
-                return null;
-            return new ImageBox(Image.FromStream(s)) { Bounds = bounds, BackColor = back };
+            Image img;
+            if (images.TryGetValue(name, out img))
+                return img;
+            var s = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("res/" + name);
+            img = s == null ? null : Image.FromStream(s);
+            images[name] = img;
+            return img;
+        }
+
+        /// <summary>An embedded image as a control, or null.</summary>
+        public static Control Logo(Rectangle bounds, Color back, string name)
+        {
+            var img = Res(name);
+            return img == null ? null : new ImageBox(img) { Bounds = bounds, BackColor = back };
         }
 
         public static Label CreditsLabel(Point location)
@@ -180,26 +178,177 @@ namespace Blood2HD
             return l;
         }
 
-        /// <summary>A thin double rule with a small diamond in the middle - the section divider.</summary>
-        public static void Rule(Graphics g, int x0, int x1, int y)
+        // ---- Windows 98 edges, in screen pixels -------------------------------------------------------
+
+        /// <summary>Two-pixel 3D edge: raised (buttons) or sunken (fields, pressed buttons).</summary>
+        public static void Bevel(Graphics g, Rectangle r, bool raised)
         {
-            using (var p = new Pen(Color.FromArgb(120, Brass)))
+            Color outerTL = raised ? Light : Color.Black, outerBR = raised ? Color.Black : Light;
+            Color innerTL = raised ? Mid : Shade, innerBR = raised ? Shade : Color.FromArgb(62, 51, 47);
+            Edge(g, r, outerTL, outerBR);
+            r.Inflate(-1, -1);
+            Edge(g, r, innerTL, innerBR);
+        }
+
+        static void Edge(Graphics g, Rectangle r, Color tl, Color br)
+        {
+            using (var p = new Pen(tl))
             {
-                int mid = (x0 + x1) / 2, d = S(4);
-                g.DrawLine(p, x0, y, mid - 2 * d, y);
-                g.DrawLine(p, mid + 2 * d, y, x1, y);
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.DrawPolygon(p, new[] { new Point(mid, y - d), new Point(mid + d, y), new Point(mid, y + d), new Point(mid - d, y) });
-                g.SmoothingMode = SmoothingMode.Default;
+                g.DrawLine(p, r.Left, r.Top, r.Right - 1, r.Top);
+                g.DrawLine(p, r.Left, r.Top, r.Left, r.Bottom - 1);
             }
+            using (var p = new Pen(br))
+            {
+                g.DrawLine(p, r.Left, r.Bottom - 1, r.Right - 1, r.Bottom - 1);
+                g.DrawLine(p, r.Right - 1, r.Top, r.Right - 1, r.Bottom - 1);
+            }
+        }
+
+        /// <summary>An etched line (dark, light below/right): separators.</summary>
+        public static void Etch(Graphics g, int x0, int y0, int x1, int y1)
+        {
+            using (var dark = new Pen(Color.Black))
+            using (var light = new Pen(Mid))
+            {
+                g.DrawLine(dark, x0, y0, x1, y1);
+                if (y0 == y1) g.DrawLine(light, x0, y0 + 1, x1, y1 + 1);
+                else g.DrawLine(light, x0 + 1, y0, x1 + 1, y1);
+            }
+        }
+
+        /// <summary>A group frame with its title in the top edge (the 1998 "group box").</summary>
+        public static void Group(Graphics g, Rectangle r, string title)
+        {
+            var ts = TextRenderer.MeasureText(title, Bold, Size.Empty, TextFormatFlags.NoPrefix);
+            int top = r.Top + ts.Height / 2;
+            var box = new Rectangle(r.Left, top, r.Width - 1, r.Bottom - top - 1);
+            using (var dark = new Pen(Color.Black))
+            using (var light = new Pen(Mid))
+            {
+                g.DrawRectangle(light, box.X + 1, box.Y + 1, box.Width, box.Height);
+                g.DrawRectangle(dark, box);
+            }
+            var tr = new Rectangle(r.Left + S(10), r.Top, ts.Width + S(8), ts.Height);
+            using (var b = new SolidBrush(Back))
+                g.FillRectangle(b, tr);
+            TextRenderer.DrawText(g, title, Bold, new Point(tr.Left + S(4), tr.Top), Brass, TextFormatFlags.NoPrefix);
+        }
+
+        /// <summary>The dotted focus rectangle of the time.</summary>
+        public static void FocusRect(Graphics g, Rectangle r)
+        {
+            using (var p = new Pen(Text) { DashStyle = DashStyle.Dot })
+                g.DrawRectangle(p, r.X, r.Y, r.Width - 1, r.Height - 1);
         }
     }
 
-    /// <summary>Flat button with a brass-edged bevel, drawn by hand so it looks the same everywhere.</summary>
+    /// <summary>
+    /// A window with a 1998 frame of its own: blood-red caption bar with icon, title and buttons, a raised
+    /// edge around it. The form is laid out in its client area as usual; ApplyFrame then wraps it.
+    /// </summary>
+    class RetroForm : Form
+    {
+        public const int Edge = 3, CaptionH = 24;
+        readonly RetroButton btnMin = new RetroButton { Glyph = RetroButton.GlyphMin, TabStop = false };
+        readonly RetroButton btnClose = new RetroButton { Glyph = RetroButton.GlyphClose, TabStop = false };
+        bool active = true;
+
+        protected RetroForm()
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
+        }
+
+        // minimize from the taskbar and Alt+Space work without a Windows frame
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.Style |= 0x00020000 | 0x00080000;   // WS_MINIMIZEBOX | WS_SYSMENU
+                return cp;
+            }
+        }
+
+        /// <summary>Moves everything built so far into a body below the caption (call before ScaleToDpi).</summary>
+        protected void ApplyFrame()
+        {
+            var body = new Panel { Bounds = new Rectangle(Edge, Edge + CaptionH, ClientSize.Width, ClientSize.Height), BackColor = BackColor };
+            var list = new List<Control>();
+            foreach (Control c in Controls)
+                list.Add(c);
+            foreach (var c in list)
+            {
+                Controls.Remove(c);
+                body.Controls.Add(c);
+            }
+            ClientSize = new Size(ClientSize.Width + 2 * Edge, ClientSize.Height + 2 * Edge + CaptionH);
+            Controls.Add(body);
+            btnClose.Bounds = new Rectangle(ClientSize.Width - Edge - 3 - 20, Edge + 3, 20, 18);
+            btnMin.Bounds = new Rectangle(btnClose.Left - 2 - 20, Edge + 3, 20, 18);
+            btnClose.Click += (o, e) => Close();
+            btnMin.Click += (o, e) => WindowState = FormWindowState.Minimized;
+            Controls.Add(btnClose);
+            Controls.Add(btnMin);
+        }
+
+        protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
+        protected override void OnActivated(EventArgs e) { active = true; Invalidate(); base.OnActivated(e); }
+        protected override void OnDeactivate(EventArgs e) { active = false; Invalidate(); base.OnDeactivate(e); }
+
+        Rectangle Caption { get { return new Rectangle(Theme.S(Edge), Theme.S(Edge), ClientSize.Width - 2 * Theme.S(Edge), Theme.S(CaptionH)); } }
+
+        [DllImport("user32.dll")] static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            // drag the window by its caption
+            if (e.Button == MouseButtons.Left && Caption.Contains(e.Location))
+            {
+                ReleaseCapture();
+                SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero);   // WM_NCLBUTTONDOWN, HTCAPTION
+            }
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            using (var b = new SolidBrush(BackColor))
+                g.FillRectangle(b, ClientRectangle);
+            Theme.Bevel(g, ClientRectangle, true);
+            var cap = Caption;
+            using (var b = new LinearGradientBrush(cap,
+                active ? Color.FromArgb(106, 10, 16) : Color.FromArgb(60, 48, 44),
+                active ? Color.FromArgb(20, 2, 3) : Color.FromArgb(28, 22, 20), LinearGradientMode.Horizontal))
+                g.FillRectangle(b, cap);
+            int x = cap.Left + Theme.S(4);
+            var icon = Theme.Res("icon.png");
+            if (icon != null)
+            {
+                int s = Theme.S(16);
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(icon, x, cap.Top + (cap.Height - s) / 2, s, s);
+                x += s + Theme.S(6);
+            }
+            TextRenderer.DrawText(g, Text, Theme.Bold, new Rectangle(x, cap.Top, cap.Width - x - Theme.S(50), cap.Height),
+                active ? Color.FromArgb(255, 242, 214) : Theme.TextDim, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        }
+    }
+
+    /// <summary>A Windows 98 push button: raised, sunken while pressed, dotted focus, optional icon.</summary>
     class RetroButton : Control
     {
+        public const int GlyphNone = 0, GlyphMin = 1, GlyphClose = 2;
         bool hover, down;
+        bool selected;
         public bool Primary;
+        public int Glyph;
+        public Image Image { get; set; }
+
+        /// <summary>Stays pressed in (the selected page in the launcher's navigation).</summary>
+        public bool Selected { get { return selected; } set { selected = value; Invalidate(); } }
 
         public RetroButton()
         {
@@ -230,35 +379,67 @@ namespace Blood2HD
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            var r = new Rectangle(0, 0, Width - 1, Height - 1);
-            Color top, bottom;
-            if (!Enabled)
+            var r = ClientRectangle;
+            bool sunk = down || selected;
+            Color face = selected ? Theme.AccentDark : Primary && Enabled ? Theme.Accent : hover && Enabled ? Theme.FaceHover : Theme.Face;
+            using (var b = new SolidBrush(face))
+                g.FillRectangle(b, r);
+            if (Primary)
             {
-                top = bottom = Theme.Panel;
+                // the default button: an extra black frame around the bevel
+                using (var p = new Pen(Color.Black))
+                    g.DrawRectangle(p, 0, 0, Width - 1, Height - 1);
+                r.Inflate(-1, -1);
             }
-            else if (Primary)
+            Theme.Bevel(g, r, !sunk);
+            int shift = sunk ? 1 : 0;
+            var inner = new Rectangle(r.X + 2 + shift, r.Y + 2 + shift, r.Width - 4, r.Height - 4);
+            Color fore = !Enabled ? Theme.TextOff : selected || Primary ? Color.FromArgb(255, 242, 214) : Theme.Text;
+
+            if (Glyph != GlyphNone)
             {
-                top = down ? Theme.AccentDark : hover ? Color.FromArgb(152, 30, 26) : Theme.Accent;
-                bottom = Theme.AccentDark;
+                PaintGlyph(g, inner, fore);
+                return;
+            }
+            var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+            var tr = inner;
+            if (Image != null)
+            {
+                int s = Theme.S(24);
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(Image, inner.Left + Theme.S(8), inner.Top + (inner.Height - s) / 2, s, s);
+                tr = new Rectangle(inner.Left + Theme.S(8) + s + Theme.S(10), inner.Top, inner.Right - inner.Left - s - Theme.S(18), inner.Height);
             }
             else
             {
-                top = hover ? Theme.PanelLight : Theme.Panel;
-                bottom = Theme.Back;
+                flags |= TextFormatFlags.HorizontalCenter;
             }
-            using (var b = new LinearGradientBrush(r, top, bottom, LinearGradientMode.Vertical))
-                g.FillRectangle(b, r);
-            using (var p = new Pen(Focused || hover ? Theme.Brass : Primary ? Color.FromArgb(150, Theme.Brass) : Theme.Border))
-                g.DrawRectangle(p, r);
-            if (Primary && Enabled)
-                using (var p = new Pen(Color.FromArgb(40, 255, 255, 255)))
-                    g.DrawLine(p, 1, 1, Width - 2, 1);
-            TextRenderer.DrawText(g, Text, Font, r, Enabled ? Theme.Text : Theme.TextDim,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, Text, Font, tr, fore, flags);
+            if (Focused && ShowFocusCues)
+                Theme.FocusRect(g, new Rectangle(inner.X + 2, inner.Y + 2, inner.Width - 4, inner.Height - 4));
+        }
+
+        void PaintGlyph(Graphics g, Rectangle r, Color c)
+        {
+            int u = Math.Max(1, Theme.S(1));
+            int cx = r.Left + r.Width / 2, cy = r.Top + r.Height / 2;
+            using (var b = new SolidBrush(c))
+            {
+                if (Glyph == GlyphMin)
+                {
+                    g.FillRectangle(b, cx - 3 * u, cy + 2 * u, 6 * u, 2 * u);
+                    return;
+                }
+                using (var p = new Pen(c, 2 * u))
+                {
+                    g.DrawLine(p, cx - 3 * u, cy - 3 * u, cx + 3 * u, cy + 3 * u);
+                    g.DrawLine(p, cx + 3 * u, cy - 3 * u, cx - 3 * u, cy + 3 * u);
+                }
+            }
         }
     }
 
-    /// <summary>Image scaled with high-quality bicubic filtering (PictureBox scales crudely).</summary>
+    /// <summary>Image scaled with high-quality bicubic filtering (PictureBox scales crudely). The image is shared, not owned.</summary>
     class ImageBox : Control
     {
         readonly Image image;
@@ -280,16 +461,9 @@ namespace Blood2HD
             float w = image.Width * scale, h = image.Height * scale;
             g.DrawImage(image, (Width - w) / 2, (Height - h) / 2, w, h);
         }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-                image.Dispose();
-            base.Dispose(disposing);
-        }
     }
 
-    /// <summary>Check box drawn in the theme colours.</summary>
+    /// <summary>The 1998 tick box: a sunken field with a bone-coloured tick.</summary>
     class RetroCheck : CheckBox
     {
         public RetroCheck()
@@ -299,9 +473,11 @@ namespace Blood2HD
             Cursor = Cursors.Hand;
         }
 
-        int Box { get { return Font.Height; } }
+        int Box { get { return Math.Max(13, Font.Height - Theme.S(2)); } }
 
         protected override void OnParentChanged(EventArgs e) { if (Parent != null) BackColor = Parent.BackColor; base.OnParentChanged(e); }
+        protected override void OnCheckedChanged(EventArgs e) { Invalidate(); base.OnCheckedChanged(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
 
         // the size follows the (already DPI-sized) font; DPI scaling must only move the box
         protected override void ScaleControl(SizeF factor, BoundsSpecified specified)
@@ -315,7 +491,7 @@ namespace Blood2HD
         void FitSize()
         {
             var t = TextRenderer.MeasureText(Text, Font, Size.Empty, TextFormatFlags.NoPrefix);
-            Size = new Size(Box + 8 + t.Width + 4, Math.Max(Box, t.Height) + 4);
+            Size = new Size(Box + 10 + t.Width + 6, Math.Max(Box, t.Height) + 6);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -323,38 +499,104 @@ namespace Blood2HD
             var g = e.Graphics;
             using (var bg = new SolidBrush(BackColor))
                 g.FillRectangle(bg, ClientRectangle);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
             int y = (Height - Box) / 2;
-            var r = new Rectangle(1, y, Box - 2, Box - 2);
-            using (var b = new SolidBrush(Checked ? Theme.Accent : Theme.PanelLight))
+            var r = new Rectangle(1, y, Box, Box);
+            using (var b = new SolidBrush(Enabled ? Theme.Field : Theme.Face))
                 g.FillRectangle(b, r);
-            using (var p = new Pen(Focused ? Theme.Brass : Theme.Border))
-                g.DrawRectangle(p, r);
+            Theme.Bevel(g, r, false);
             if (Checked)
             {
-                using (var p = new Pen(Theme.Text, Math.Max(2f, Box / 7f)))
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                using (var p = new Pen(Enabled ? Theme.Text : Theme.TextOff, Math.Max(2f, Box / 7f)))
                 {
-                    p.StartCap = p.EndCap = LineCap.Round;
                     g.DrawLines(p, new[]
                     {
-                        new PointF(r.Left + r.Width * 0.22f, r.Top + r.Height * 0.52f),
-                        new PointF(r.Left + r.Width * 0.42f, r.Top + r.Height * 0.74f),
-                        new PointF(r.Left + r.Width * 0.80f, r.Top + r.Height * 0.28f),
+                        new PointF(r.Left + r.Width * 0.24f, r.Top + r.Height * 0.50f),
+                        new PointF(r.Left + r.Width * 0.43f, r.Top + r.Height * 0.70f),
+                        new PointF(r.Left + r.Width * 0.78f, r.Top + r.Height * 0.30f),
                     });
                 }
+                g.SmoothingMode = SmoothingMode.Default;
             }
-            TextRenderer.DrawText(g, Text, Font, new Point(Box + 8, (Height - TextRenderer.MeasureText(Text, Font).Height) / 2),
-                Enabled ? ForeColor : Theme.TextDim, TextFormatFlags.NoPrefix);
+            var ts = TextRenderer.MeasureText(Text, Font, Size.Empty, TextFormatFlags.NoPrefix);
+            var tp = new Point(Box + 10, (Height - ts.Height) / 2);
+            TextRenderer.DrawText(g, Text, Font, tp, Enabled ? ForeColor : Theme.TextOff, TextFormatFlags.NoPrefix);
+            if (Focused && ShowFocusCues)
+                Theme.FocusRect(g, new Rectangle(tp.X - 2, tp.Y - 1, ts.Width + 4, ts.Height + 2));
         }
     }
 
     /// <summary>
-    /// One settings row (label left, control right). The row with the focus lights up as a whole; the
+    /// Drop-down list in a sunken field with a raised arrow button. The items are drawn by hand (with visual
+    /// styles a DropDownList stays white), the edge and the button are painted over the stock ones.
+    /// </summary>
+    class RetroCombo : ComboBox
+    {
+        public RetroCombo()
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList;
+            FlatStyle = FlatStyle.Flat;
+            BackColor = Theme.Field;
+            ForeColor = Theme.Text;
+            Font = Theme.Body;
+            DrawMode = DrawMode.OwnerDrawFixed;
+            ItemHeight = Theme.Body.Height + 8;
+        }
+
+        protected override void OnDrawItem(DrawItemEventArgs e)
+        {
+            bool face = (e.State & DrawItemState.ComboBoxEdit) != 0;
+            bool sel = (e.State & DrawItemState.Selected) != 0 && !face;
+            using (var b = new SolidBrush(sel ? Theme.AccentDark : Theme.Field))
+                e.Graphics.FillRectangle(b, e.Bounds);
+            if (e.Index >= 0)
+                TextRenderer.DrawText(e.Graphics, Items[e.Index].ToString(), Font,
+                    new Rectangle(e.Bounds.X + 4, e.Bounds.Y, e.Bounds.Width - 4, e.Bounds.Height),
+                    Enabled ? (sel ? Color.FromArgb(255, 242, 214) : Theme.Text) : Theme.TextOff,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            base.OnDrawItem(e);
+        }
+
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg == 0x000F)   // WM_PAINT: our edge and button over the flat stock ones
+                using (var g = CreateGraphics())
+                    PaintFrame(g);
+            else if (m.Msg == 0x0317 && m.WParam != IntPtr.Zero)   // WM_PRINT (DrawToBitmap, /snapshot)
+                using (var g = Graphics.FromHdc(m.WParam))
+                    PaintFrame(g);
+        }
+
+        void PaintFrame(Graphics g)
+        {
+            var r = new Rectangle(0, 0, Width, Height);
+            using (var p = new Pen(Theme.Field, 2))
+                g.DrawRectangle(p, 1, 1, Width - 2, Height - 2);
+            Theme.Bevel(g, r, false);
+            int bw = SystemInformation.VerticalScrollBarWidth;
+            var btn = new Rectangle(Width - 2 - bw, 2, bw, Height - 4);
+            using (var b = new SolidBrush(Theme.Face))
+                g.FillRectangle(b, btn);
+            Theme.Bevel(g, btn, !DroppedDown);
+            int cx = btn.Left + btn.Width / 2 + (DroppedDown ? 1 : 0), cy = btn.Top + btn.Height / 2 + (DroppedDown ? 1 : 0);
+            int a = Math.Max(3, Theme.S(4));
+            using (var b = new SolidBrush(Enabled ? Theme.Text : Theme.TextOff))
+                g.FillPolygon(b, new[] { new Point(cx - a, cy - a / 2), new Point(cx + a + 1, cy - a / 2), new Point(cx, cy + a / 2 + 1) });
+            if (Focused && ShowFocusCues)
+                Theme.FocusRect(g, new Rectangle(4, 4, btn.Left - 6, Height - 8));
+        }
+    }
+
+    /// <summary>
+    /// One settings row (label left, control right). The row with the focus is marked with a red bar; the
     /// controls inside take over its background.
     /// </summary>
     class RowPanel : Panel
     {
-        public static readonly Color Lit = Color.FromArgb(52, 26, 22);
+        public static readonly Color Lit = Color.FromArgb(36, 28, 26);
         bool lit;
 
         public RowPanel()
@@ -371,7 +613,7 @@ namespace Blood2HD
             lit = on;
             BackColor = on ? Lit : Theme.Panel;
             foreach (Control c in Controls)
-                if (c is RetroToggle || c is RetroSlider || c is RetroCheck)
+                if (c is RetroSlider || c is RetroCheck)
                     c.BackColor = BackColor;
             Invalidate(true);
         }
@@ -382,57 +624,11 @@ namespace Blood2HD
                 e.Graphics.FillRectangle(b, ClientRectangle);
             if (lit)
                 using (var b = new SolidBrush(Theme.AccentLight))
-                    e.Graphics.FillRectangle(b, 0, 0, Theme.S(4), Height);
+                    e.Graphics.FillRectangle(b, 0, 0, Theme.S(3), Height);
         }
     }
 
-    /// <summary>On / off switch (instead of a tick box): pill with a knob and the state as text.</summary>
-    class RetroToggle : CheckBox
-    {
-        public RetroToggle()
-        {
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
-            AutoSize = false;
-            Size = new Size(110, 26);
-            Cursor = Cursors.Hand;
-            BackColor = Theme.Panel;
-            Text = "";
-        }
-
-        protected override void OnCheckedChanged(EventArgs e) { Invalidate(); base.OnCheckedChanged(e); }
-        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
-        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
-        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics;
-            using (var bg = new SolidBrush(BackColor))
-                g.FillRectangle(bg, ClientRectangle);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            int h = Height - Theme.S(6), w = h * 2 - Theme.S(4), y = Theme.S(3);
-            var pill = new Rectangle(1, y, w, h);
-            bool on = Checked && Enabled;
-            using (var path = new GraphicsPath())
-            {
-                path.AddArc(pill.Left, pill.Top, h, h, 90, 180);
-                path.AddArc(pill.Right - h, pill.Top, h, h, 270, 180);
-                path.CloseFigure();
-                using (var b = new SolidBrush(on ? Theme.Accent : Theme.PanelLight))
-                    g.FillPath(b, path);
-                using (var p = new Pen(Focused ? Theme.Brass : Theme.Border))
-                    g.DrawPath(p, path);
-            }
-            int k = h - Theme.S(6), kx = Checked ? pill.Right - k - Theme.S(3) : pill.Left + Theme.S(3);
-            using (var b = new SolidBrush(on ? Theme.Text : Theme.TextDim))
-                g.FillEllipse(b, kx, y + Theme.S(3), k, k);
-            TextRenderer.DrawText(g, Checked ? T.Get("on") : T.Get("off"), Theme.Body,
-                new Point(w + Theme.S(10), (Height - TextRenderer.MeasureText("A", Theme.Body).Height) / 2),
-                on ? Theme.Text : Theme.TextDim, TextFormatFlags.NoPrefix);
-        }
-    }
-
-    /// <summary>Horizontal value slider in the theme colours (the stock TrackBar ignores dark colours).</summary>
+    /// <summary>The 1998 track bar: a sunken groove and a raised thumb.</summary>
     class RetroSlider : Control
     {
         int value, minimum, maximum = 100;
@@ -443,7 +639,7 @@ namespace Blood2HD
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
                      ControlStyles.SupportsTransparentBackColor | ControlStyles.Selectable, true);
-            Size = new Size(260, 26);
+            Size = new Size(260, 28);
             BackColor = Theme.Panel;
             TabStop = true;
         }
@@ -467,9 +663,11 @@ namespace Blood2HD
         }
 
         protected override void OnParentChanged(EventArgs e) { if (Parent != null) BackColor = Parent.BackColor; base.OnParentChanged(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
 
-        int Track0 { get { return 8; } }
-        int Track1 { get { return Width - 9; } }
+        int ThumbW { get { return Theme.S(11); } }
+        int Track0 { get { return ThumbW / 2 + 2; } }
+        int Track1 { get { return Width - ThumbW / 2 - 3; } }
 
         void SetFromX(int x)
         {
@@ -500,19 +698,24 @@ namespace Blood2HD
             var g = e.Graphics;
             using (var bg = new SolidBrush(BackColor))
                 g.FillRectangle(bg, ClientRectangle);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
             int cy = Height / 2;
+            var groove = new Rectangle(Track0 - 2, cy - 2, Track1 - Track0 + 4, 4);
+            using (var b = new SolidBrush(Theme.Field))
+                g.FillRectangle(b, groove);
+            Theme.Bevel(g, groove, false);
             float t = maximum == minimum ? 0 : (float)(value - minimum) / (maximum - minimum);
             int x = Track0 + (int)(t * (Track1 - Track0));
-            using (var p = new Pen(Theme.Border, 4))
-                g.DrawLine(p, Track0, cy, Track1, cy);
-            using (var p = new Pen(Theme.AccentLight, 4))
-                g.DrawLine(p, Track0, cy, x, cy);
-            var knob = new Rectangle(x - 7, cy - 9, 14, 18);
-            using (var b = new LinearGradientBrush(knob, Theme.Brass, Color.FromArgb(110, 86, 48), LinearGradientMode.Vertical))
-                g.FillRectangle(b, knob);
-            using (var p = new Pen(Focused ? Theme.Text : Theme.Back))
-                g.DrawRectangle(p, knob);
+            int th = Math.Min(Height - 2, Theme.S(21));
+            var thumb = new Rectangle(x - ThumbW / 2, cy - th / 2, ThumbW, th);
+            using (var b = new SolidBrush(Enabled ? Theme.Face : Theme.Back))
+                g.FillRectangle(b, thumb);
+            if (Enabled)
+                Theme.Bevel(g, thumb, true);
+            else
+                using (var p = new Pen(Theme.Mid))
+                    g.DrawRectangle(p, thumb.X, thumb.Y, thumb.Width - 1, thumb.Height - 1);
+            if (Focused && ShowFocusCues)
+                Theme.FocusRect(g, ClientRectangle);
         }
     }
 }

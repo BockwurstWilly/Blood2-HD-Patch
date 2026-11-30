@@ -5,7 +5,7 @@ namespace Blood2HD
 {
     static class Version
     {
-        public const string Text = "1.3";
+        public const string Text = "1.4";
     }
 
     /// <summary>
@@ -79,6 +79,8 @@ namespace Blood2HD
             { "gfx_monitor_val", new[] { "{0} × {1} (dgVoodoo2, Direct3D 11)", "{0} × {1} (dgVoodoo2, Direct3D 11)" } },
             { "gfx_res_wide", new[] { "{0} × {1}  Breitbild", "{0} × {1}  widescreen" } },
             { "gfx_res_43", new[] { "{0} × {1}  4:3 mit Rand", "{0} × {1}  4:3 with bars" } },
+            { "gfx_wide", new[] { "Breitbild", "Widescreen" } },
+            { "gfx_wide_fix", new[] { "Breitbild-Fix (Hor+)", "Widescreen fix (Hor+)" } },
             { "gfx_gameres", new[] { "Spielauflösung", "Game resolution" } },
             { "gfx_res_rec", new[] { "{0} (empfohlen)", "{0} (recommended)" } },
             { "gfx_fov", new[] { "Sichtfeld", "Field of view" } },

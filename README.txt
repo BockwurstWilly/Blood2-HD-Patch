@@ -1,4 +1,4 @@
-﻿Blood II: The Chosen + The Nightmare Levels (GOG) - HD Patch 1.3
+﻿Blood II: The Chosen + The Nightmare Levels (GOG) - HD Patch 1.4
 =================================================================
 
 DEUTSCH
@@ -19,17 +19,17 @@ Grafik
     Monitors gerechnet (bis 4K und mehr), mit Kantenglättung (bis 8x MSAA) und anisotroper
     Texturfilterung.
   * Ab Werk läuft das Spiel wie im Original in 640 x 480 (4:3 mit Rand).
-  * Breitbild (neu in 1.2, wählbar im Launcher): Das Spiel läuft im Format des Monitors mit
+  * Breitbild-Fix (optional, seit 1.4 eigener Schalter im Launcher): Das Spiel läuft im Format des Monitors mit
     480 Zeilen (z. B. 854 x 480 bei 16:9), damit HUD und Schrift ihre Originalgröße behalten. Der
     Launcher verbreitert beim Start das Sichtfeld (Hor+: mehr Sicht zur Seite, nichts gestreckt,
     auch in Zwischensequenzen und beim Zoomen). Menüs und Videos bleiben 4:3.
-  * Sichtfeld: Regler im Launcher von 70° bis 90° (Original 90°), angegeben für ein 4:3-Bild;
+  * Sichtfeld (nur mit Breitbild-Fix): Regler von 70° bis 90° (Original 90°), angegeben für ein 4:3-Bild;
     bei Breitbild kommt der seitliche Zusatz dazu (90° ergeben bei 16:9 etwa 106°). Mehr als 90°
     gibt es nicht: Das Waffenmodell ist dafür gebaut und wirkt darüber klein und verzerrt.
     Unter 90° zoomt auch die Waffe heran und wird am unteren Rand abgeschnitten - 90° empfohlen.
     Eigene Umsetzung, keine fremden Dateien; nur im laufenden Spiel, an der Installation ändert
-    sich nichts. Die 4:3-Auflösungen (640 x 480, 800 x 600, 1024 x 768) bleiben wählbar.
-    Breitbild im Launcher unter Grafik -> Spielauflösung wählen.
+    sich nichts. Ohne Fix läuft das Spiel unverändert in 4:3 (640 x 480, 800 x 600, 1024 x 768).
+    Einschalten im Launcher unter Grafik -> Breitbild-Fix (Hor+), dann die Spielauflösung wählen.
   * Bildrate fest auf 60 fps: Die Spiellogik läuft pro Bild. Darüber laufen Zwischensequenzen zu
     schnell (Sprachzeilen werden abgeschnitten), die Maus ruckelt, bei sehr hohen Bildraten läuft
     das ganze Spiel zu schnell. Dazu VSync, Vollbild oder Fenster.
@@ -81,14 +81,14 @@ and settings).
 
 Graphics: dgVoodoo2 (Direct3D 6 -> 11), 3D rendered at the monitor's resolution, up to 8x MSAA,
 anisotropic filtering. By default the game runs at 640 x 480 as in the original (4:3 with bars).
-Widescreen (new in 1.2, chosen in the launcher): the game runs in the monitor's
+Widescreen fix (optional, its own switch in the launcher since 1.4): the game runs in the monitor's
 aspect at 480 lines (e.g. 854 x 480 for 16:9) so HUD and text keep their size, and the launcher
 widens the field of view (Hor+, also in cutscenes and when zooming); menus and videos stay 4:3.
-Field of view slider 70-90 degrees (original 90), given for a 4:3 picture; widescreen adds to the
+Field of view slider (with the fix only) 70-90 degrees (original 90), given for a 4:3 picture; widescreen adds to the
 sides (90 = about 106 at 16:9). Below 90 the weapon model is zoomed too and gets cut off at the
 bottom edge - 90 recommended.
-Own code, no third-party files, applied in memory only. 640 x 480, 800 x 600 and 1024 x 768 (4:3
-with bars) remain available.
+Own code, no third-party files, applied in memory only. Without the fix the game runs untouched in
+4:3 (640 x 480, 800 x 600, 1024 x 768 with bars). Switch it on under Graphics -> Widescreen fix (Hor+).
 Fixed 60 fps cap (the game logic runs per frame: above 60 fps cutscenes race and cut
 off speech, the mouse judders), VSync, fullscreen or window. No admin start: GOG's XP / admin /
 no-DWM entries are replaced by high-DPI awareness only.
@@ -142,5 +142,9 @@ Lizenz / license
   1.3: Launcher neu geordnet (Zeilen, Schalter, Seite Belegung), Setup sichert fremde Dateien vor dem
   Überschreiben und räumt bei Updates auf / launcher reorganised (rows, switches, key bindings page),
   the setup backs up foreign files before overwriting them and cleans up on updates.
+  1.4: Launcher und Setup im Look von 1998 (eigener Fensterrahmen, Häkchen, Gruppenrahmen), neues
+  Icon, Breitbild-Fix als eigener Schalter (ab Werk aus) / launcher and setup in a 1998 look (own
+  window frame, tick boxes, group frames), new icon, the widescreen fix is a switch of its own (off
+  by default).
 
 Blood II: The Chosen (c) 1998 Monolith Productions. This patch contains no game files.

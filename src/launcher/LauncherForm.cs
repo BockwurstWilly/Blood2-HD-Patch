@@ -8,23 +8,23 @@ using System.Windows.Forms;
 
 namespace Blood2HD
 {
-    class LauncherForm : Form
+    class LauncherForm : RetroForm
     {
         readonly string dir;
         readonly PatchSettings s;
         readonly GameCheck check;
         readonly AutoExec cfg;
-        Bitmap banner;
 
         readonly Panel content = new Panel();
         readonly List<RetroButton> navButtons = new List<RetroButton>();
         readonly List<Control> pages = new List<Control>();
         readonly Label status = Theme.Label("", Theme.Small, Theme.TextDim);
+        readonly Label gameState = Theme.Label("", Theme.Small, Theme.TextDim);
         readonly Timer statusTimer = new Timer { Interval = 4000 };
 
         // graphics
         ComboBox cbGameRes, cbMode, cbMsaa, cbAniso;
-        CheckBox chkVSync;
+        CheckBox chkVSync, chkWide;
         // sound
         ComboBox cb3d, cbHrtf;
         // mouse & keyboard
@@ -45,10 +45,8 @@ namespace Blood2HD
             check = Game.Check(dir);
             s = PatchSettings.Load(dir);
             cfg = AutoExec.Load(dir);
-            banner = Banner.Load(dir);
 
-            Text = "Blood II: The Chosen - HD Launcher";
-            FormBorderStyle = FormBorderStyle.FixedSingle;
+            Text = "Blood II: The Chosen – HD Launcher";
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Theme.Back;
@@ -63,43 +61,43 @@ namespace Blood2HD
             LoadValues();
             ShowPage(0);
             UpdateStatus();
+            ApplyFrame();
             Theme.ScaleToDpi(this);
         }
 
         // ---- layout ------------------------------------------------------------------------------
 
-        const int BannerH = 150, NavW = 180, BottomH = 58;
+        const int BannerH = 128, NavW = 190, BottomH = 52, StatusH = 24;
+        const int ContentH = 680 - BannerH - BottomH - StatusH;
 
         void BuildLayout()
         {
             var head = new Panel { Bounds = new Rectangle(0, 0, ClientSize.Width, BannerH) };
-            head.Paint += PaintBanner;
+            head.Paint += (o, e) => Banner.Paint(e.Graphics, head.ClientRectangle, "HD Launcher  " + Version.Text);
             Controls.Add(head);
 
-            var nav = new Panel { Bounds = new Rectangle(0, BannerH, NavW, ClientSize.Height - BannerH - BottomH), BackColor = Theme.Back };
-            nav.Paint += (o, e) =>
-            {
-                using (var p = new Pen(Theme.Border))
-                    e.Graphics.DrawLine(p, nav.Width - 1, 0, nav.Width - 1, nav.Height);
-            };
+            var nav = new Panel { Bounds = new Rectangle(0, BannerH, NavW, ContentH), BackColor = Theme.Back };
+            nav.Paint += (o, e) => Theme.Etch(e.Graphics, nav.Width - 2, 0, nav.Width - 2, nav.Height);
             Controls.Add(nav);
             string[] names = { T.Get("nav_gfx"), T.Get("nav_audio"), T.Get("nav_mouse"), T.Get("nav_keys"), T.Get("nav_game"), T.Get("nav_info") };
+            string[] icons = { "nav_gfx.png", "nav_snd.png", "nav_mouse.png", "nav_keys.png", "nav_game.png", "nav_info.png" };
             for (int i = 0; i < names.Length; i++)
             {
                 int page = i;
                 var b = Theme.Button(names[i]);
-                b.Font = Theme.Display(10.5f);
-                b.Bounds = new Rectangle(14, 18 + i * 46, NavW - 28, 38);
+                b.Font = Theme.Bold;
+                b.Image = Theme.Res(icons[i]);
+                b.Bounds = new Rectangle(12, 14 + i * 50, NavW - 26, 44);
                 b.Click += (o, e) => ShowPage(page);
                 nav.Controls.Add(b);
                 navButtons.Add(b);
             }
             var motto = Theme.Label(T.Get("motto"), Theme.Display(8.5f, FontStyle.Italic), Theme.TextDim);
             motto.MaximumSize = new Size(NavW - 28, 0);
-            motto.Location = new Point(14, nav.Height - 70);
+            motto.Location = new Point(14, nav.Height - 62);
             nav.Controls.Add(motto);
 
-            content.Bounds = new Rectangle(NavW, BannerH, ClientSize.Width - NavW, ClientSize.Height - BannerH - BottomH);
+            content.Bounds = new Rectangle(NavW, BannerH, ClientSize.Width - NavW, ContentH);
             content.BackColor = Theme.Panel;
             Controls.Add(content);
 
@@ -116,31 +114,42 @@ namespace Blood2HD
                 content.Controls.Add(p);
             }
 
-            var bottom = new Panel { Bounds = new Rectangle(0, ClientSize.Height - BottomH, ClientSize.Width, BottomH), BackColor = Theme.Panel };
-            bottom.Paint += (o, e) => { using (var p = new Pen(Theme.Border)) e.Graphics.DrawLine(p, 0, 0, bottom.Width, 0); };
+            int by = BannerH + ContentH;
+            var bottom = new Panel { Bounds = new Rectangle(0, by, ClientSize.Width, BottomH), BackColor = Theme.Panel };
+            bottom.Paint += (o, e) => Theme.Etch(e.Graphics, 0, 0, bottom.Width, 0);
             Controls.Add(bottom);
-            status.AutoSize = false;
-            status.AutoEllipsis = true;
-            status.Bounds = new Rectangle(16, 9, 420, 18);
-            bottom.Controls.Add(status);
-            statusTimer.Tick += (o, e) => ShowWarning();
-            bottom.Controls.Add(Theme.CreditsLabel(new Point(16, 31)));
+            bottom.Controls.Add(Theme.CreditsLabel(new Point(16, 19)));
 
+            // the default button: Enter starts the game from anywhere but the key table
             var play = Theme.Button(T.Get("btn_play"), true);
-            play.Bounds = new Rectangle(ClientSize.Width - 168, 11, 154, 36);
+            play.Bounds = new Rectangle(ClientSize.Width - 160, 9, 146, 34);
             play.Click += (o, e) => Play();
             var apply = Theme.Button(T.Get("btn_apply"));
-            apply.Bounds = new Rectangle(ClientSize.Width - 296, 12, 118, 34);
+            apply.Bounds = new Rectangle(ClientSize.Width - 282, 10, 114, 32);
             apply.Click += (o, e) => { if (SaveAll() && !LanguageChanged()) SetStatus(T.Get("st_saved"), Theme.Good); };
             var close = Theme.Button(T.Get("btn_close"));
-            close.Bounds = new Rectangle(ClientSize.Width - 424, 12, 118, 34);
+            close.Bounds = new Rectangle(ClientSize.Width - 404, 10, 114, 32);
             close.Click += (o, e) => Close();
             bottom.Controls.AddRange(new Control[] { play, apply, close });
-        }
 
-        void PaintBanner(object sender, PaintEventArgs e)
-        {
-            Banner.Paint(e.Graphics, ((Panel)sender).ClientRectangle, banner, "HD LAUNCHER  ·  v" + Version.Text);
+            // status bar: two sunken panes, the last message and the game build
+            var bar = new Panel { Bounds = new Rectangle(0, by + BottomH, ClientSize.Width, StatusH), BackColor = Theme.Panel };
+            const int stateW = 300;
+            bar.Paint += (o, e) =>
+            {
+                Theme.Bevel(e.Graphics, new Rectangle(Theme.S(2), Theme.S(2), bar.Width - Theme.S(stateW) - Theme.S(6), bar.Height - Theme.S(4)), false);
+                Theme.Bevel(e.Graphics, new Rectangle(bar.Width - Theme.S(stateW) - Theme.S(2), Theme.S(2), Theme.S(stateW), bar.Height - Theme.S(4)), false);
+            };
+            Controls.Add(bar);
+            status.AutoSize = false;
+            status.AutoEllipsis = true;
+            status.Bounds = new Rectangle(8, 5, ClientSize.Width - stateW - 18, 16);
+            bar.Controls.Add(status);
+            gameState.AutoSize = false;
+            gameState.AutoEllipsis = true;
+            gameState.Bounds = new Rectangle(ClientSize.Width - stateW + 4, 5, stateW - 12, 16);
+            bar.Controls.Add(gameState);
+            statusTimer.Tick += (o, e) => ShowWarning();
         }
 
         void ShowPage(int index)
@@ -148,37 +157,40 @@ namespace Blood2HD
             for (int i = 0; i < pages.Count; i++)
             {
                 pages[i].Visible = i == index;
-                navButtons[i].Primary = i == index;
-                navButtons[i].Invalidate();
+                navButtons[i].Selected = i == index;
             }
         }
 
+        /// <summary>A page: one group frame titled with the page's name around its rows (see EndGroup).</summary>
         Panel NewPage(string title, out int y)
         {
             var page = new Panel { BackColor = Theme.Panel };
-            var head = new Label
+            int groupBottom = 0;
+            page.Tag = (Action<int>)(b => groupBottom = b);
+            page.Paint += (o, e) =>
             {
-                Text = title,
-                Font = Theme.Display(16f),
-                ForeColor = Theme.Brass,
-                BackColor = Color.Transparent,
-                AutoSize = true,
-                UseMnemonic = false,
-                Location = new Point(24, 14),
+                if (groupBottom > 0)
+                    Theme.Group(e.Graphics, new Rectangle(Theme.S(GroupX), Theme.S(10), page.Width - Theme.S(2 * GroupX), Theme.S(groupBottom - 10)), title);
             };
-            page.Controls.Add(head);
-            page.Paint += (o, e) => Theme.Rule(e.Graphics, Theme.S(24), page.Width - Theme.S(24), Theme.S(50));
-            y = 64;
+            y = 36;
             return page;
         }
 
+        /// <summary>Closes the page's group frame below the last row.</summary>
+        static void EndGroup(Panel page, ref int y)
+        {
+            y += 8;
+            ((Action<int>)page.Tag)(y);
+            y += 6;
+        }
+
         // every setting is one row: label left, control from ValueX; the row with the focus lights up
-        const int RowX = 14, RowW = 672, RowH = 38, ValueX = 300;
+        const int GroupX = 14, RowX = 24, RowW = 642, RowH = 36, ValueX = 220;
 
         /// <summary>Height in layout units: combos and labels take theirs from the (already DPI-sized) font.</summary>
         static int LayoutHeight(Control c)
         {
-            return c is ComboBox || c is Label ? Theme.Unscaled(c.Height) : c.Height;
+            return c is ComboBox || c is Label || c is RetroCheck ? Theme.Unscaled(c.Height) : c.Height;
         }
 
         RowPanel NewRow(Panel page, ref int y, string label, Control control)
@@ -200,9 +212,10 @@ namespace Blood2HD
             return row;
         }
 
-        CheckBox Toggle(Panel page, ref int y, string label)
+        /// <summary>A tick box in the value column; label null leaves the left side empty.</summary>
+        CheckBox Tick(Panel page, ref int y, string label, string text)
         {
-            var t = new RetroToggle();
+            var t = Theme.Check(text);
             NewRow(page, ref y, label, t);
             return t;
         }
@@ -210,11 +223,11 @@ namespace Blood2HD
         // the one hint a page may have
         Label Note(Panel page, ref int y, string text)
         {
-            var info = Theme.Label(text, Theme.Small, Theme.TextDim);
+            var info = Theme.Label(text, Theme.Body, Theme.TextDim);
             info.MaximumSize = new Size(640, 0);
-            info.Location = new Point(28, y + 6);
+            info.Location = new Point(RowX, y + 2);
             page.Controls.Add(info);
-            y += Theme.TextHeight(info, 640) + 14;
+            y += Theme.TextHeight(info, 640) + 10;
             return info;
         }
 
@@ -242,17 +255,18 @@ namespace Blood2HD
                 ScrollBars = ScrollBars.None,
                 RowHeadersVisible = false,
                 ColumnHeadersVisible = false,
-                BackgroundColor = Theme.Panel,
+                BackgroundColor = Theme.Field,
                 BorderStyle = BorderStyle.FixedSingle,
-                GridColor = Theme.Border,
+                GridColor = Color.FromArgb(46, 37, 34),
                 CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
             };
-            g.DefaultCellStyle.BackColor = Theme.Panel;
+            var alt = Color.FromArgb(21, 16, 15);
+            g.DefaultCellStyle.BackColor = Theme.Field;
             g.DefaultCellStyle.ForeColor = Theme.Text;
-            g.DefaultCellStyle.SelectionBackColor = selectable ? Theme.Accent : Theme.Panel;
-            g.DefaultCellStyle.SelectionForeColor = Theme.Text;
-            g.AlternatingRowsDefaultCellStyle.BackColor = Theme.PanelLight;
-            g.AlternatingRowsDefaultCellStyle.SelectionBackColor = selectable ? Theme.Accent : Theme.PanelLight;
+            g.DefaultCellStyle.SelectionBackColor = selectable ? Theme.AccentDark : Theme.Field;
+            g.DefaultCellStyle.SelectionForeColor = Color.FromArgb(255, 242, 214);
+            g.AlternatingRowsDefaultCellStyle.BackColor = alt;
+            g.AlternatingRowsDefaultCellStyle.SelectionBackColor = selectable ? Theme.AccentDark : alt;
             g.RowTemplate.Height = TextRenderer.MeasureText("Ag", Theme.Small).Height + Theme.S(2);
             g.DefaultCellStyle.Font = Theme.Small;
             // two entries per line: name, value, name, value
@@ -299,10 +313,35 @@ namespace Blood2HD
         {
             if (slFov == null || cbGameRes.SelectedItem == null)
                 return;
+            // without the widescreen fix the game keeps its own field of view
+            bool on = chkWide.Checked;
+            slFov.Enabled = on;
+            lblFov.ForeColor = on ? Theme.AccentLight : Theme.TextOff;
             var res = Value(cbGameRes);
-            lblFov.Text = PatchSettings.IsWide(res)
+            lblFov.Text = !on ? T.Get("gfx_fov_val", PatchSettings.FovOriginal)
+                : PatchSettings.IsWide(res)
                 ? T.Get("gfx_fov_wide", slFov.Value, (int)Math.Round(PatchSettings.VisibleFov(slFov.Value, res)))
                 : T.Get("gfx_fov_val", slFov.Value);
+        }
+
+        /// <summary>The resolutions for the widescreen fix's state; keeps the choice when it is still offered.</summary>
+        void FillResolutions(string keep)
+        {
+            bool wide = chkWide.Checked;
+            cbGameRes.Items.Clear();
+            var list = PatchSettings.GameResolutions(wide);
+            // the original picture without the fix, the fewest lines (largest HUD and text) with it
+            string recommended = wide ? list[0] : "640x480";
+            foreach (var r in list)
+            {
+                var wh = PatchSettings.ParseResolution(r);
+                var text = T.Get(wide ? "gfx_res_wide" : "gfx_res_43", wh[0], wh[1]);
+                cbGameRes.Items.Add(new Choice(r, r == recommended ? T.Get("gfx_res_rec", text) : text));
+            }
+            if (keep != null && PatchSettings.IsWide(keep) == wide)
+                Select(cbGameRes, keep);
+            else
+                Select(cbGameRes, recommended);
         }
 
         // ---- pages -------------------------------------------------------------------------------
@@ -313,18 +352,21 @@ namespace Blood2HD
             var p = NewPage(T.Get("nav_gfx"), out y);
             var cur = Display.Current();
             NewRow(p, ref y, T.Get("gfx_monitor"), Theme.Label(T.Get("gfx_monitor_val", cur.Width, cur.Height), Theme.Bold, Theme.AccentLight));
+            // the Hor+ fix is optional: off = the game as released, 4:3 with bars
+            chkWide = Tick(p, ref y, T.Get("gfx_wide"), T.Get("gfx_wide_fix"));
+            chkWide.Enabled = PatchSettings.WidescreenPossible();
             cbGameRes = Theme.Combo(320);
-            const string recommended = "640x480";   // the original picture
-            foreach (var r in PatchSettings.GameResolutions())
-            {
-                var wh = PatchSettings.ParseResolution(r);
-                var text = T.Get(PatchSettings.IsWide(r) ? "gfx_res_wide" : "gfx_res_43", wh[0], wh[1]);
-                cbGameRes.Items.Add(new Choice(r, r == recommended ? T.Get("gfx_res_rec", text) : text));
-            }
             NewRow(p, ref y, T.Get("gfx_gameres"), cbGameRes);
             slFov = Slider(p, ref y, T.Get("gfx_fov"), PatchSettings.FovMin, PatchSettings.FovMax, out lblFov, 200);
             slFov.ValueChanged += (o, e) => ShowFov();
             cbGameRes.SelectedIndexChanged += (o, e) => ShowFov();
+            chkWide.CheckedChanged += (o, e) =>
+            {
+                if (cbGameRes.SelectedItem == null)
+                    return;
+                FillResolutions(null);
+                ShowFov();
+            };
             cbMode = Options(320, "fullscreen", T.Get("gfx_mode_fs"), "windowed", T.Get("gfx_mode_win"));
             NewRow(p, ref y, T.Get("gfx_mode"), cbMode);
             cbMsaa = Options(320, "0", T.Get("gfx_off"), "2", "2x MSAA", "4", "4x MSAA", "8", "8x MSAA");
@@ -333,9 +375,9 @@ namespace Blood2HD
             NewRow(p, ref y, T.Get("gfx_af"), cbAniso);
             // the game logic runs per frame: above 60 fps cutscenes race and cut off speech, the mouse judders
             NewRow(p, ref y, T.Get("gfx_fps"), Theme.Label(T.Get("gfx_fps_fixed"), Theme.Bold, Theme.AccentLight));
-            chkVSync = Toggle(p, ref y, T.Get("gfx_vsync"));
+            chkVSync = Tick(p, ref y, T.Get("gfx_vsync"), T.Get("on"));
             var cpl = Theme.Button(T.Get("gfx_cpl"));
-            cpl.Size = new Size(200, 30);
+            cpl.Size = new Size(180, 30);
             cpl.Click += (o, e) =>
             {
                 var exe = Path.Combine(dir, "dgVoodooCpl.exe");
@@ -343,6 +385,7 @@ namespace Blood2HD
                     Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = dir });
             };
             NewRow(p, ref y, T.Get("gfx_cpl_row"), cpl);
+            EndGroup(p, ref y);
             // the weapon model is drawn with the same camera: a smaller FOV zooms it out of the bottom edge
             Note(p, ref y, T.Get("gfx_fov_hint"));
             return p;
@@ -363,6 +406,7 @@ namespace Blood2HD
             open.Bounds = new Rectangle(ValueX + 130, (RowH - 30) / 2, 190, 30);
             open.Click += (o, e) => { try { Process.Start("control.exe", "mmsys.cpl"); } catch (Exception) { } };
             row.Controls.Add(open);
+            EndGroup(p, ref y);
             Note(p, ref y, T.Get("au_volume"));
             return p;
         }
@@ -377,11 +421,12 @@ namespace Blood2HD
             slSens = Slider(p, ref y, T.Get("mo_sens"), 1, 60, out lblSens);
             slSens.ValueChanged += (o, e) => lblSens.Text = slSens.Value.ToString(Inv);
             slSens.Enabled = cfg.Exists;
-            chkInvert = Toggle(p, ref y, T.Get("mo_invert"));
+            chkInvert = Tick(p, ref y, null, T.Get("mo_invert"));
             chkInvert.Enabled = cfg.Exists;
-            chkWrapper = Toggle(p, ref y, T.Get("mo_wrapper"));
+            chkWrapper = Tick(p, ref y, null, T.Get("mo_wrapper"));
+            EndGroup(p, ref y);
             if (!cfg.Exists)
-                Note(p, ref y, T.Get("keys_nofile"));
+                Note(p, ref y, T.Get("keys_nofile")).ForeColor = Theme.Warn;
             return p;
         }
 
@@ -416,6 +461,8 @@ namespace Blood2HD
             foreach (var b in new[] { edit, modern, original })
                 b.Enabled = cfg.Exists;
             p.Controls.AddRange(new Control[] { edit, modern, original });
+            y = by + 30;
+            EndGroup(p, ref y);
             return p;
         }
 
@@ -423,12 +470,13 @@ namespace Blood2HD
         {
             int y;
             var p = NewPage(T.Get("nav_game"), out y);
-            chkNightmares = Toggle(p, ref y, check.Nightmares ? T.Get("ga_nightmares") : T.Get("ga_nightmares_missing"));
+            chkNightmares = Tick(p, ref y, null, check.Nightmares ? T.Get("ga_nightmares") : T.Get("ga_nightmares_missing"));
             chkNightmares.Enabled = check.Nightmares;
-            chkLogos = Toggle(p, ref y, T.Get("ga_logos"));
+            chkLogos = Tick(p, ref y, null, T.Get("ga_logos"));
             // language: the window is rebuilt in the new language (settings are saved first)
             cbLang = Options(320, "auto", T.Get("lang_auto"), "de", "Deutsch", "en", "English");
             NewRow(p, ref y, T.Get("ga_lang"), cbLang);
+            EndGroup(p, ref y);
             return p;
         }
 
@@ -436,29 +484,34 @@ namespace Blood2HD
         {
             int y;
             var p = NewPage(T.Get("nav_info"), out y);
+            // the patch's icon beside the text
+            const int textX = RowX + 92, textW = RowW - 92;
+            var icon = Theme.Logo(new Rectangle(RowX, y, 80, 80), Theme.Panel, "icon.png");
+            if (icon != null)
+                p.Controls.Add(icon);
             var head = Theme.Label(T.Get("info_line"), Theme.Bold, Theme.Text);
-            head.MaximumSize = new Size(640, 0);
-            head.Location = new Point(28, y + 4);
+            head.MaximumSize = new Size(textW, 0);
+            head.Location = new Point(textX, y + 2);
             p.Controls.Add(head);
-            y += Theme.TextHeight(head, 640) + 14;
+            y += Theme.TextHeight(head, textW) + 12;
             var text = Theme.Label(T.Get("info_components"));
-            text.MaximumSize = new Size(640, 0);
-            text.Location = new Point(28, y);
+            text.MaximumSize = new Size(textW, 0);
+            text.Location = new Point(textX, y);
             p.Controls.Add(text);
-            y += Theme.TextHeight(text, 640) + 16;
+            y += Theme.TextHeight(text, textW) + 14;
 
             var open = Theme.Button(T.Get("info_open"));
-            open.Bounds = new Rectangle(28, y, 200, 30);
+            open.Bounds = new Rectangle(textX, y, 180, 30);
             open.Click += (o, e) => Process.Start("explorer.exe", "\"" + dir + "\"");
             var readme = Theme.Button(T.Get("info_readme"));
-            readme.Bounds = new Rectangle(236, y, 200, 30);
+            readme.Bounds = new Rectangle(open.Right + 8, y, 150, 30);
             readme.Click += (o, e) =>
             {
                 var r = Path.Combine(dir, @"_HDPatch\README.txt");
                 if (File.Exists(r)) Process.Start("notepad.exe", "\"" + r + "\"");
             };
             var remove = Theme.Button(T.Get("info_uninstall"));
-            remove.Bounds = new Rectangle(444, y, 200, 30);
+            remove.Bounds = new Rectangle(readme.Right + 8, y, 180, 30);
             remove.Click += (o, e) =>
             {
                 // the uninstaller replaces this launcher with the original: start it, then get out of its way
@@ -471,23 +524,24 @@ namespace Blood2HD
             p.Controls.AddRange(new Control[] { open, readme, remove });
 
             // small at the bottom: version, game build, folder
-            int pageH = 680 - BannerH - BottomH;
             var state = !check.Ok ? T.Get("info_problems") + " " + string.Join(" | ", check.Problems)
                 : check.Version + (check.Tested ? "" : " – " + T.Get("info_untested"));
             var small = Theme.Label(T.Get("info_small", Version.Text, state, dir), Theme.Small, check.Ok ? Theme.TextDim : Theme.Warn);
-            small.MaximumSize = new Size(640, 0);
-            int smallH = Theme.TextHeight(small, 640);
-            small.Location = new Point(28, pageH - smallH - 12);
+            small.MaximumSize = new Size(RowW, 0);
+            int groupEnd = ContentH - 10, smallH = Theme.TextHeight(small, RowW);
+            small.Location = new Point(RowX, groupEnd - smallH - 10);
             p.Controls.Add(small);
 
             // BockwurstWilly Labs, centred between the buttons and the small print
-            int top = open.Bottom + 12, ls = Math.Min(112, small.Top - top - 10);
+            int top = open.Bottom + 10, ls = Math.Min(100, small.Top - top - 8);
             if (ls >= 56)
             {
-                var logo = Theme.Logo(new Rectangle((remove.Right + open.Left - ls) / 2, top, ls, ls), Theme.Panel, "res/bockwurstwilly.png");
+                var logo = Theme.Logo(new Rectangle((remove.Right + open.Left - ls) / 2, top, ls, ls), Theme.Panel, "bockwurstwilly.png");
                 if (logo != null)
                     p.Controls.Add(logo);
             }
+            y = groupEnd - 8;
+            EndGroup(p, ref y);
             return p;
         }
 
@@ -497,7 +551,8 @@ namespace Blood2HD
 
         void LoadValues()
         {
-            Select(cbGameRes, s.GameResolution);
+            chkWide.Checked = s.Widescreen;
+            FillResolutions(s.GameResolution);
             Select(cbMode, s.Mode);
             Select(cbMsaa, s.Msaa.ToString(Inv));
             Select(cbAniso, s.Anisotropy <= 1 ? "0" : s.Anisotropy.ToString(Inv));
@@ -526,7 +581,9 @@ namespace Blood2HD
             s.Msaa = int.Parse(Value(cbMsaa), Inv);
             s.Anisotropy = int.Parse(Value(cbAniso), Inv);
             s.VSync = chkVSync.Checked;
+            s.Widescreen = chkWide.Checked;
             s.Fov = slFov.Value;
+            s.Normalize();
 
             s.Sound = Value(cb3d);
             s.Hrtf = Value(cbHrtf);
@@ -664,6 +721,8 @@ namespace Blood2HD
                 warning = T.Get("st_notinstalled");
             else
                 warning = "";
+            gameState.Text = !check.Ok ? T.Get("info_untested") : check.Tested ? T.Get("info_tested") : T.Get("info_untested");
+            gameState.ForeColor = check.Ok && check.Tested ? Theme.TextDim : Theme.Warn;
             ShowWarning();
         }
 
@@ -703,12 +762,6 @@ namespace Blood2HD
             Close();
         }
 
-        protected override void OnFormClosed(FormClosedEventArgs e)
-        {
-            if (banner != null)
-                banner.Dispose();
-            base.OnFormClosed(e);
-        }
     }
 
     class Choice

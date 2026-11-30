@@ -38,36 +38,23 @@ foreach ($f in Get-ChildItem "$payload\game" -File -Include *.dll, *.exe -Recurs
 }
 Write-Host "== third-party binaries verified ($($listed.Count) SHA256)"
 
-# --- icon (generated, so the package carries no game artwork): a drop of blood on black ---------
+# --- icon: the patch's own iron shield (src\res\icon.png, no game artwork) scaled into an .ico -----
 $ico = Join-Path $obj 'blood2hd.ico'
 Add-Type -AssemblyName System.Drawing
-$frames = foreach ($size in 256, 48, 32, 16) {
+$master = [System.Drawing.Image]::FromFile("$src\res\icon.png")
+$frames = foreach ($size in 256, 64, 48, 32, 24, 16) {
     $bmp = New-Object System.Drawing.Bitmap $size, $size
     $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.SmoothingMode = 'AntiAlias'
-    $g.Clear([System.Drawing.Color]::FromArgb(255, 14, 10, 10))
-    $c = $size / 2.0
-    # the drop: a circle with a pointed top
-    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $r = $size * 0.27
-    $cy = $c + $size * 0.12
-    $path.AddArc([float]($c - $r), [float]($cy - $r), [float]($r * 2), [float]($r * 2), -30, 240)
-    $path.AddLine([float]($c - $r * 0.866), [float]($cy - $r * 0.5), [float]$c, [float]($size * 0.10))
-    $path.CloseFigure()
-    $red = New-Object System.Drawing.Drawing2D.LinearGradientBrush (New-Object System.Drawing.RectangleF 0, 0, $size, $size),
-        ([System.Drawing.Color]::FromArgb(255, 214, 40, 32)), ([System.Drawing.Color]::FromArgb(255, 96, 6, 6)), 60
-    $g.FillPath($red, $path)
-    # a highlight
-    $shine = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(150, 255, 210, 200))
-    $g.FillEllipse($shine, [float]($c - $r * 0.55), [float]($cy - $r * 0.35), [float]($r * 0.3), [float]($r * 0.45))
-    $edge = New-Object System.Drawing.Pen ([System.Drawing.Color]::FromArgb(255, 92, 46, 40)), ([Math]::Max(1, $size / 32))
-    $g.DrawRectangle($edge, 0, 0, $size - 1, $size - 1)
+    $g.InterpolationMode = 'HighQualityBicubic'
+    $g.PixelOffsetMode = 'HighQuality'
+    $g.DrawImage($master, 0, 0, $size, $size)
     $g.Dispose()
     $ms = New-Object IO.MemoryStream
     $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
     $bmp.Dispose()
     , @($size, $ms.ToArray())
 }
+$master.Dispose()
 $fs = [IO.File]::Create($ico)
 $w = New-Object IO.BinaryWriter $fs
 $w.Write([uint16]0); $w.Write([uint16]1); $w.Write([uint16]$frames.Count)
@@ -86,8 +73,9 @@ $refs = @('System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows
     ForEach-Object { "/reference:$fw\$_" }
 $common = Get-ChildItem "$src\common\*.cs" | ForEach-Object { $_.FullName }
 $cscBase = @('/nologo', '/target:winexe', '/optimize+', '/warnaserror+', '/platform:anycpu', '/langversion:7.3',
-             "/win32manifest:$src\app.manifest", "/win32icon:$ico", '/utf8output',
-             "/resource:$src\res\bockwurstwilly.png,res/bockwurstwilly.png") + $refs
+             "/win32manifest:$src\app.manifest", "/win32icon:$ico", '/utf8output') + $refs +
+           # the patch's own pictures (logo, icon, banner, page symbols) as res/<name>
+           (Get-ChildItem "$src\res\*.png" | ForEach-Object { "/resource:$($_.FullName),res/$($_.Name)" })
 
 Write-Host '== BLOOD2.EXE (launcher)'
 $launcher = Join-Path $obj 'BLOOD2.EXE'

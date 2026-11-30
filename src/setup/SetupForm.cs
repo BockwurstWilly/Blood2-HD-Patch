@@ -6,7 +6,7 @@ using System.Windows.Forms;
 
 namespace Blood2HD
 {
-    class SetupForm : Form
+    class SetupForm : RetroForm
     {
         readonly TextBox path = new TextBox();
         readonly Label checkText = Theme.Label("");
@@ -19,28 +19,25 @@ namespace Blood2HD
         readonly RetroButton btnUninstall = Theme.Button(T.Get("su_uninstall"));
         readonly RetroButton btnClose = Theme.Button(T.Get("btn_close"));
         readonly RetroButton btnLaunch = Theme.Button(T.Get("su_launch"), true);
-        Bitmap banner;
-        string bannerDir;
 
         public SetupForm(string initialDir)
         {
             Text = T.Get("su_title");
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
-            FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Theme.Back;
             ForeColor = Theme.Text;
             Font = Theme.Body;
             AutoScaleMode = AutoScaleMode.None;
-            ClientSize = new Size(720, 640);
+            ClientSize = new Size(720, 628);
             DoubleBuffered = true;
 
-            var head = new Panel { Bounds = new Rectangle(0, 0, ClientSize.Width, 140) };
-            head.Paint += (o, e) => Banner.Paint(e.Graphics, head.ClientRectangle, banner, "HD PATCH  ·  SETUP  ·  v" + Version.Text);
+            var head = new Panel { Bounds = new Rectangle(0, 0, ClientSize.Width, 128) };
+            head.Paint += (o, e) => Banner.Paint(e.Graphics, head.ClientRectangle, "HD Patch Setup  " + Version.Text);
             Controls.Add(head);
 
-            int y = 152;
+            int y = 140;
             var l = Theme.Label(T.Get("su_folder"));
             l.Location = new Point(20, y);
             Controls.Add(l);
@@ -84,7 +81,7 @@ namespace Blood2HD
             logBox.Multiline = true;
             logBox.ReadOnly = true;
             logBox.ScrollBars = ScrollBars.Vertical;
-            logBox.BackColor = Theme.Panel;
+            logBox.BackColor = Theme.Field;
             logBox.ForeColor = Theme.TextDim;
             logBox.BorderStyle = BorderStyle.FixedSingle;
             logBox.Font = new Font("Consolas", Theme.Pt(8.5f));
@@ -105,6 +102,7 @@ namespace Blood2HD
             };
             Controls.AddRange(new Control[] { btnClose, btnInstall, btnLaunch });
             Revalidate();
+            ApplyFrame();
             Theme.ScaleToDpi(this);
         }
 
@@ -122,14 +120,6 @@ namespace Blood2HD
         void Revalidate()
         {
             var c = Game.Check(Dir);
-            if (c.Ok && bannerDir != Dir)
-            {
-                if (banner != null)
-                    banner.Dispose();
-                banner = Banner.Load(Dir);
-                bannerDir = Dir;
-                Invalidate(true);
-            }
             if (!c.Ok)
             {
                 checkText.ForeColor = Theme.Warn;
@@ -234,13 +224,6 @@ namespace Blood2HD
                 // the user declined the UAC prompt
             }
             return false;
-        }
-
-        protected override void OnFormClosed(FormClosedEventArgs e)
-        {
-            if (banner != null)
-                banner.Dispose();
-            base.OnFormClosed(e);
         }
     }
 }

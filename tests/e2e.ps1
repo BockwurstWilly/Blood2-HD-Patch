@@ -61,6 +61,8 @@ try {
     Check (($conf -match '^FPSLimit\s*=\s*60$') -and ($conf -match '^Antialiasing\s*=\s*8x$') -and ($conf -match '^Filtering\s*=\s*16$')) 'dgVoodoo.conf: 60 fps, 8x MSAA, 16x AF'
     Check ($conf -match '^FullscreenAttributes\s*=\s*fake$') 'dgVoodoo.conf: borderless fake fullscreen'
     Check ((Select-String "$GameCopy\BloodHD.ini" -Pattern '^Fov=90$' -Quiet)) 'BloodHD.ini: field of view 90'
+    Check ((Select-String "$GameCopy\BloodHD.ini" -Pattern '^Widescreen=0$' -Quiet)) 'BloodHD.ini: widescreen fix off by default'
+    Check ($conf -match '^ExtraEnumeratedResolutions\s*=\s*$') 'dgVoodoo.conf: no widescreen modes without the fix'
     Check ((Select-String "$GameCopy\autoexec.cfg" -Pattern 'rangebind "##keyboard" "##17" .* "Forward"' -Quiet)) 'modern keys: W = Forward'
     $actions = @($cfgBefore | Where-Object { $_ -match '^AddAction' })
     Check ((@(Get-Content "$GameCopy\autoexec.cfg" | Where-Object { $_ -match '^AddAction' })).Count -eq $actions.Count) 'autoexec.cfg: actions untouched'
@@ -76,6 +78,23 @@ try {
     $line = Get-Content $cmd -Raw
     Check ($line -match '-rez SOUND\.REZ -rez BLOOD2\.REZ -rez custom -rez BLOOD2P\.REZ -rez BLOOD2P2\.REZ -rez BLOOD2NM\.REZ') 'command line: archive order'
     Check ($line -match '\+\+3dsoundprovider 7 \+\+3dsoundprovidername "Microsoft DirectSound3D with Creative Labs EAX\(TM\)"') 'command line: EAX by name'
+    # widescreen fix: a wide resolution only with the fix on (both from a 1.3 ini, which had no switch)
+    $ini = "$GameCopy\BloodHD.ini"
+    $iniBefore = Get-Content $ini
+    ($iniBefore -replace '^GameResolution=.*$', 'GameResolution=854x480') | Set-Content $ini
+    Start-Process "$GameCopy\BLOOD2.EXE" -ArgumentList "/cmdline=`"$cmd`"" -Wait
+    Check ((Get-Content $cmd -Raw) -match '\+\+screenwidth 640 \+\+screenheight 480') 'widescreen fix off: wide resolution falls back to 640 x 480'
+    Add-Type -AssemblyName System.Windows.Forms
+    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    if ($b.Width * 3 -gt $b.Height * 4 + $b.Height / 20) {
+        ($iniBefore -replace '^GameResolution=.*$', 'GameResolution=854x480' -replace '^Widescreen=0$', 'Widescreen=1') | Set-Content $ini
+        Start-Process "$GameCopy\BLOOD2.EXE" -ArgumentList "/cmdline=`"$cmd`"" -Wait
+        Check ((Get-Content $cmd -Raw) -match '\+\+screenwidth 854 \+\+screenheight 480') 'widescreen fix on: 854 x 480'
+        ($iniBefore | Where-Object { $_ -notmatch '^Widescreen=' }) -replace '^GameResolution=.*$', 'GameResolution=854x480' | Set-Content $ini
+        Start-Process "$GameCopy\BLOOD2.EXE" -ArgumentList "/cmdline=`"$cmd`"" -Wait
+        Check ((Get-Content $cmd -Raw) -match '\+\+screenwidth 854 \+\+screenheight 480') 'ini from 1.3 (wide, no switch): fix counts as on'
+    } else { "SKIP  widescreen fix on: the monitor reports $($b.Width) x $($b.Height) (not wide)" }
+    $iniBefore | Set-Content $ini
     $snap = Join-Path $env:TEMP 'blood2hd_e2e_snap'
     if (Test-Path $snap) { Remove-Item $snap -Recurse -Force }
     Start-Process "$GameCopy\BLOOD2.EXE" -ArgumentList "/snapshot=$snap" -Wait

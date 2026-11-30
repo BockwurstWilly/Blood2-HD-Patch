@@ -17,7 +17,7 @@ One setup instead of an evening with wikis, downloads and config files. Uninstal
 | EAX | the 3D provider is chosen **by name** (`++3dsoundprovider 7 ++3dsoundprovidername …`). By provider number the game silently falls back to "no 3D sound" |
 | Mouse | dinputto8: fixes the broken mouse look with mice above 125 Hz |
 | Controls | key bindings, mouse sensitivity and invert mouse in the launcher; presets "Modern (WASD)" and "Original (1998)" |
-| Widescreen | own Hor+ fix in memory (no third-party files): more view to the sides, also in cutscenes; field-of-view slider 70–90°; 4:3 by default as in the original |
+| Widescreen | optional own Hor+ fix in memory (no third-party files), its own switch in the launcher: more view to the sides, also in cutscenes; field-of-view slider 70–90°; off by default (4:3 as in the original) |
 | Fullscreen | borderless fullscreen instead of exclusive mode (otherwise a small shifted window or a frozen picture after Alt+Enter) |
 | Rights | no more admin / XP mode (GOG's compatibility entries are replaced and restored on uninstall) |
 | Game | The Nightmare Levels on/off, skip the logo videos |

@@ -43,8 +43,9 @@ namespace Blood2HD
             var res = PatchSettings.ParseResolution(s.GameResolution);
             // fov = the horizontal FOV a 4:3 picture would get (game default 90): both tangents scale by
             // tan(fov / 2) / tan(45), the horizontal one also by the picture format
-            double k = Math.Tan(s.Fov * Math.PI / 360);
-            double h = Scale(res[0], res[1]) * k, v = k;
+            // with the widescreen fix off the game runs untouched (Normalize keeps the resolution 4:3 then)
+            double k = Math.Tan(s.EffectiveFov * Math.PI / 360);
+            double h = s.Widescreen ? Scale(res[0], res[1]) * k : 1, v = s.Widescreen ? k : 1;
             string exe = Path.Combine(dir, Game.Exe);
             var si = new STARTUPINFO { cb = Marshal.SizeOf(typeof(STARTUPINFO)) };
             PROCESS_INFORMATION pi;

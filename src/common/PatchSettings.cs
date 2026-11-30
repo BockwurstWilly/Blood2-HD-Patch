@@ -56,6 +56,15 @@ namespace Blood2HD
             return WideHeights.Select(WideResolution).Where(r => r != null).Concat(ClassicResolutions).ToArray();
         }
 
+        /// <summary>The resolutions offered with the widescreen fix on (the monitor's aspect) or off (4:3).</summary>
+        public static string[] GameResolutions(bool widescreen)
+        {
+            return GameResolutions().Where(r => IsWide(r) == widescreen).ToArray();
+        }
+
+        /// <summary>A wide monitor: the widescreen fix can be switched on.</summary>
+        public static bool WidescreenPossible() { return GameResolutions(true).Length > 0; }
+
         public static bool IsWide(string res)
         {
             var r = ParseResolution(res);
@@ -73,9 +82,25 @@ namespace Blood2HD
         public bool VSync = true;
         // the game logic runs per frame and was made for 60 fps: always capped there
         public const int FpsLimit = 60;
-        // field of view in degrees as a 4:3 picture would get it (the game's own is 90); widescreen adds to the sides
+        // widescreen fix (Hor+, see GameStart): off = the original 4:3 picture, no change to the game's memory
+        public bool Widescreen = false;
+        // field of view in degrees as a 4:3 picture would get it (the game's own is 90); widescreen adds to the
+        // sides. Only used with the widescreen fix on.
         public int Fov = 90;
-        public const int FovMin = 70, FovMax = 90;
+        public const int FovMin = 70, FovMax = 90, FovOriginal = 90;
+
+        /// <summary>The FOV the game is started with: the player's choice with the fix on, else the original.</summary>
+        public int EffectiveFov { get { return Widescreen ? Fov : FovOriginal; } }
+
+        /// <summary>Keeps fix and resolution consistent: a wide resolution needs the fix and vice versa.</summary>
+        public void Normalize()
+        {
+            if (Widescreen && !WidescreenPossible())
+                Widescreen = false;
+            // a wide resolution set by hand in the ini stays as long as the fix is on
+            if (IsWide(GameResolution) != Widescreen)
+                GameResolution = Widescreen ? GameResolutions(true)[0] : "640x480";
+        }
 
         /// <summary>The horizontal FOV the player actually sees at the given resolution.</summary>
         public static double VisibleFov(int fov, string resolution)
@@ -107,6 +132,9 @@ namespace Blood2HD
             s.Anisotropy = ParseInt(hd.Get("Display", "Anisotropy"), s.Anisotropy);
             s.VSync = ParseInt(hd.Get("Display", "VSync"), 1) != 0;
             s.Fov = Math.Max(FovMin, Math.Min(FovMax, ParseInt(hd.Get("Display", "Fov"), s.Fov)));
+            // 1.3 and older had no switch: a wide resolution meant the fix was on
+            s.Widescreen = ParseInt(hd.Get("Display", "Widescreen"), IsWide(s.GameResolution) ? 1 : 0) != 0;
+            s.Normalize();
             s.Sound = SoundProvider.Find(hd.Get("Sound", "Provider", s.Sound)).Id;
             s.Hrtf = hd.Get("Sound", "Hrtf", s.Hrtf).ToLowerInvariant();
             s.Nightmares = ParseInt(hd.Get("Game", "Nightmares"), 1) != 0 && File.Exists(Path.Combine(dir, Game.NightmaresRez));
@@ -123,6 +151,7 @@ namespace Blood2HD
             hd.Set("Display", "Msaa", Msaa.ToString(Inv));
             hd.Set("Display", "Anisotropy", Anisotropy.ToString(Inv));
             hd.Set("Display", "VSync", VSync ? "1" : "0");
+            hd.Set("Display", "Widescreen", Widescreen ? "1" : "0");
             hd.Set("Display", "Fov", Fov.ToString(Inv));
             hd.Set("Sound", "Provider", Sound);
             hd.Set("Sound", "Hrtf", Hrtf);
@@ -154,9 +183,9 @@ namespace Blood2HD
             v.Set("DirectX", "Filtering", Anisotropy <= 1 ? "appdriven" : Anisotropy.ToString(Inv));
             v.Set("DirectX", "ForceVerticalSync", VSync ? "true" : "false");
             v.Set("DirectX", "dgVoodooWatermark", "false");
-            // the game only offers the modes the driver lists: add the widescreen ones
-            var wide = GameResolutions().Where(IsWide).ToList();
-            if (IsWide(GameResolution) && !wide.Contains(GameResolution))
+            // the game only offers the modes the driver lists: add the widescreen ones (only with the fix on)
+            var wide = Widescreen ? GameResolutions(true).ToList() : new List<string>();
+            if (Widescreen && IsWide(GameResolution) && !wide.Contains(GameResolution))
                 wide.Add(GameResolution);
             v.Set("DirectXExt", "ExtraEnumeratedResolutions", wide.Count > 0 ? string.Join(", ", wide) : "");
             v.Save();
