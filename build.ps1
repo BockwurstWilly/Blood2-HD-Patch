@@ -1,6 +1,8 @@
 ﻿# Builds the Blood II: The Chosen HD Patch: BLOOD2.EXE (the new launcher) and Blood2HD_Setup.exe
 # (C#, .NET Framework 4). Output: out\Blood2HD_Setup.exe (single file, everything embedded) and
 # out\release\ (package for upload)
+# -Dev: defines DEBUG (test hook BLOOD2HD_UPDATE_URL for the update from the launcher); never for a release
+param([switch] $Dev)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $src = Join-Path $root 'src'
@@ -18,8 +20,11 @@ if (-not (Test-Path $csc)) {
         if ($vs) { $csc = Join-Path $vs 'MSBuild\Current\Bin\Roslyn\csc.exe' }
     }
 }
-if (-not (Test-Path $csc)) { throw 'csc.exe (Roslyn) not found: install the Visual Studio Build Tools with ".NET desktop build tools"' }
 $fw = 'C:\Windows\Microsoft.NET\Framework\v4.0.30319'
+# without Build Tools: the compiler of the .NET Framework 4 (C# 5) - the code needs nothing newer
+$lang = @('/langversion:7.3')
+if (-not (Test-Path $csc)) { $csc = "$fw\csc.exe"; $lang = @() }
+if (-not (Test-Path $csc)) { throw 'csc.exe not found' }
 
 function Invoke-Checked([string]$what, [scriptblock]$cmd) {
     & $cmd
@@ -38,43 +43,21 @@ foreach ($f in Get-ChildItem "$payload\game" -File -Include *.dll, *.exe -Recurs
 }
 Write-Host "== third-party binaries verified ($($listed.Count) SHA256)"
 
-# --- icon: the patch's own iron shield (src\res\icon.png, no game artwork) scaled into an .ico -----
+# --- icon: drawn in code (ember ring and "HD", no game artwork), see GameArt.DrawnIcon ----------
+# The HD icon with Caleb is made by the setup at install time from the player's own 1998 launcher.
 $ico = Join-Path $obj 'blood2hd.ico'
-Add-Type -AssemblyName System.Drawing
-$master = [System.Drawing.Image]::FromFile("$src\res\icon.png")
-$frames = foreach ($size in 256, 64, 48, 32, 24, 16) {
-    $bmp = New-Object System.Drawing.Bitmap $size, $size
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.InterpolationMode = 'HighQualityBicubic'
-    $g.PixelOffsetMode = 'HighQuality'
-    $g.DrawImage($master, 0, 0, $size, $size)
-    $g.Dispose()
-    $ms = New-Object IO.MemoryStream
-    $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-    $bmp.Dispose()
-    , @($size, $ms.ToArray())
-}
-$master.Dispose()
-$fs = [IO.File]::Create($ico)
-$w = New-Object IO.BinaryWriter $fs
-$w.Write([uint16]0); $w.Write([uint16]1); $w.Write([uint16]$frames.Count)
-$offset = 6 + 16 * $frames.Count
-foreach ($f in $frames) {
-    $s = if ($f[0] -ge 256) { 0 } else { $f[0] }
-    $w.Write([byte]$s); $w.Write([byte]$s); $w.Write([byte]0); $w.Write([byte]0)
-    $w.Write([uint16]1); $w.Write([uint16]32); $w.Write([uint32]$f[1].Length); $w.Write([uint32]$offset)
-    $offset += $f[1].Length
-}
-foreach ($f in $frames) { $w.Write($f[1]) }
-$w.Close()
+$tool = Join-Path $obj 'MakeIcon.exe'
+$toolRefs = @('System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'Microsoft.CSharp.dll') | ForEach-Object { "/reference:$fw\$_" }
+Invoke-Checked 'icon tool' { & $csc /nologo /target:exe /optimize+ /warnaserror+ /codepage:65001 @lang @toolRefs "/out:$tool" (Get-ChildItem "$src\common\*.cs" | ForEach-Object { $_.FullName }) "$root\tools\MakeIcon.cs" }
+Invoke-Checked 'icon' { & $tool $ico }
 
 # --- C# ---------------------------------------------------------------------------------------
-$refs = @('System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'Microsoft.CSharp.dll') |
+$refs = @('System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'Microsoft.CSharp.dll', 'System.Web.Extensions.dll') |
     ForEach-Object { "/reference:$fw\$_" }
-$common = Get-ChildItem "$src\common\*.cs" | ForEach-Object { $_.FullName }
-$cscBase = @('/nologo', '/target:winexe', '/optimize+', '/warnaserror+', '/platform:anycpu', '/langversion:7.3',
-             "/win32manifest:$src\app.manifest", "/win32icon:$ico", '/utf8output') + $refs +
-           # the patch's own pictures (logo, icon, banner, page symbols) as res/<name>
+$common = Get-ChildItem "$src\common\*.cs", "$src\ui\*.cs" | ForEach-Object { $_.FullName }
+$cscBase = @('/nologo', '/target:winexe', '/optimize+', '/warnaserror+', '/platform:anycpu', '/codepage:65001') + $lang + @(
+             "/win32manifest:$src\app.manifest", "/win32icon:$ico", '/utf8output') + $refs + $(if ($Dev) { @('/define:DEBUG') } else { @() }) +
+           # the patch's own pictures (the BockwurstWilly Labs logo) as res/<name>
            (Get-ChildItem "$src\res\*.png" | ForEach-Object { "/resource:$($_.FullName),res/$($_.Name)" })
 
 Write-Host '== BLOOD2.EXE (launcher)'

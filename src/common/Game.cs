@@ -1,7 +1,8 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using Microsoft.Win32;
 
@@ -13,6 +14,11 @@ namespace Blood2HD
         public const string Exe = "Client.exe";
         public const string LauncherExe = "BLOOD2.EXE";
         public const string BackupDir = "_HDPatch_Backup";
+        public const string PatchDir = "_HDPatch";
+        public const string SetupExe = "Blood2HD_Setup.exe";
+        /// <summary>Folder shown in /snapshot pictures instead of the real one (screenshots for GitHub and the website
+        /// must not show local paths): the default folder of the GOG installer.</summary>
+        public const string SampleDir = @"C:\GOG Games\Blood 2";
         public const string NightmaresRez = "BLOOD2NM.REZ";
         public static readonly string[] LogoMovies = { "Monolith.smk", "Gti.smk" };
 
@@ -25,9 +31,9 @@ namespace Blood2HD
         // files the game cannot run without; the patch relies on each of them
         static readonly string[] Required = { Exe, "BLOOD2.REZ", "SOUND.REZ", "d3d.ren", "Mss32.dll", "Msseax.m3d" };
 
-        public static string FindInstallDir()
+        public static string FindInstallDir(string explicitDir = null)
         {
-            foreach (var candidate in Candidates())
+            foreach (var candidate in new[] { explicitDir }.Concat(Candidates()))
             {
                 if (string.IsNullOrEmpty(candidate))
                     continue;
@@ -59,6 +65,8 @@ namespace Blood2HD
                     {
                         yield return ReadValue(root, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\GOGPACKBLOOD2_is1", "InstallLocation");
                         yield return ReadValue(root, @"SOFTWARE\Monolith Productions\Blood2\1.0", "WorkingDirectory");
+                        // GOG Galaxy installs (game id of Blood II: The Chosen + Nightmares)
+                        yield return ReadValue(root, @"SOFTWARE\GOG.com\Games\1207658857", "path");
                     }
                 }
             }

@@ -5,7 +5,7 @@ One setup instead of an evening with wikis, downloads and config files. Uninstal
 
 *Inoffizieller HD-Patch mit Launcher für die GOG-Version – deutsche Kurzfassung unten.*
 
-![Launcher](docs/screens/launcher_graphics.png)
+![Launcher](docs/screens/launcher_home.png)
 
 ## What it does
 
@@ -22,6 +22,8 @@ One setup instead of an evening with wikis, downloads and config files. Uninstal
 | Rights | no more admin / XP mode (GOG's compatibility entries are replaced and restored on uninstall) |
 | Game | The Nightmare Levels on/off, skip the logo videos |
 | Language | launcher in English or German, follows Windows by default, switchable under Game |
+| Launcher | sliding pages ("blades") in the colours of the game's menu, mouse, keyboard or controller; the game's own lettering, a pale background of its start picture and an HD icon of Caleb are taken from **your** copy of the game at start / install time – no game artwork in this project |
+| Updates | the launcher looks for a new release at start (can be switched off) and installs it with a checked SHA-256 |
 
 Full player documentation (German and English): [README.txt](README.txt) – also included in the download.
 
@@ -38,8 +40,7 @@ Tested with the GOG release: Blood II 2.0 + Nightmares 1.0.233 (`Client.exe` SHA
 Requirements:
 
 - Windows 10/11, Windows PowerShell 5.1
-- Visual Studio 2019+ or the **Build Tools** with ".NET desktop build tools" (for `csc.exe` / Roslyn, C# 7.3)
-- .NET Framework 4.x (part of Windows)
+- .NET Framework 4.x (part of Windows; its `csc.exe` builds everything, C# 5) – Visual Studio / Build Tools are used if present
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1
@@ -50,7 +51,8 @@ Output:
 - `out\Blood2HD_Setup.exe` – a single setup with everything embedded (launcher, payload, docs, licenses)
 - `out\release\Blood2HD_Patch_<version>.zip` – the package for a release (setup, readme, licenses, SHA256)
 
-The version lives in `src\common\Text.cs` (`Version.Text`) and both `AssemblyInfo.cs`.
+The version lives in `src\common\Text.cs` (`Version.Text`), both `AssemblyInfo.cs` and the first lines of `README.txt` / `THIRD-PARTY.txt`.
+For a release attach `Blood2HD_Setup.exe` and `Blood2HD_Setup.exe.sha256` as well: the launcher's update looks for them.
 
 ## Testing
 
@@ -64,20 +66,22 @@ In-game tests (they start the game and send input only while the game window is 
 - `tools\ingame.ps1 -Game <folder> -Out <folder> [-ViaLauncher] [-MouseTest]` – into the first level, move, shoot, screenshots, DSOAL log
 - `tools\menushot.ps1` – screenshot of the main menu, no input
 
-Launcher switches for tests: `/cmdline=<file>`, `/snapshot=<folder>`, `/keys=modern|original`, `/launch[=<logfile>]`, `/lang=en|de`.
-`BLOOD2HD_WORKAREA=1920x1032` fakes a smaller screen (launcher scaling).
+Launcher switches: `/dir=<game>`, `/snapshot=<folder> [/scale=2]` (every page as PNG, no window), `/lang=en|de`, `/sounds=<folder>` (menu sounds as WAV), `/update`, `/bench=<file>` (time per frame while the pages slide, 100 % and 200 %), and for tests `/cmdline=<file>`, `/keys=modern|original`, `/launch[=<logfile>]`.
+Setup: `/install | /uninstall`, `/dir=`, `/silent`, `/nodesktop`, `/nostartmenu`, `/logos`, `/origkeys`, `/lang=`, `/waitpid=<id> /restart` (update from the launcher), `/snapshot=<folder>`.
 
 ## Layout
 
 ```
-src/common/     shared by launcher and setup: game detection, settings, autoexec.cfg, texts (DE/EN), theme
-src/launcher/   BLOOD2.EXE – the HD launcher; GameStart.cs = start + widescreen field of view
+src/common/     shared by launcher and setup: game detection, settings, autoexec.cfg, texts (DE/EN), fonts,
+                GameArt.cs = lettering and HD icon read from the player's own game (REZ / PCX / the 1998 launcher)
+src/ui/         the "blades" look: drawing, DPI, button glyphs, synthesized menu sounds, controller (XInput / DualShock)
+src/launcher/   BLOOD2.EXE – the HD launcher; GameStart.cs = start + widescreen field of view; Updater.cs = GitHub releases
 src/setup/      Blood2HD_Setup.exe – install, update, uninstall
-src/res/        logos
+src/res/        BockwurstWilly Labs logo (Info page)
 payload/game/   third-party files that go into the game folder (unchanged)
 payload/licenses/  their licenses
 tests/e2e.ps1   end-to-end test
-tools/          in-game tests
+tools/          in-game tests; MakeIcon.cs = the EXEs' drawn icon (build)
 docs/screens/   launcher screenshots
 ```
 
@@ -115,8 +119,8 @@ Blood II: The Chosen © 1998 Monolith Productions. Unofficial fan project; conta
 
 ## Deutsch
 
-Inoffizieller HD-Patch mit eigenem Launcher für die GOG-Version von *Blood II: The Chosen* + *The Nightmare Levels* unter Windows 10/11: dgVoodoo2 (Direct3D 11, bis 4K, MSAA), 60 fps, DSOAL + OpenAL Soft mit funktionierendem EAX (der Provider muss über den Namen gewählt werden), Maus-Fix mit dinputto8, Tastenbelegung im Launcher, optionales Hor+-Breitbild (eigener Patch im Speicher), randloses Vollbild, kein Admin-/XP-Modus. Launcher auf Deutsch oder Englisch. Ein Setup; die Deinstallation stellt den Spielordner byte-genau wieder her. Ausführlich: [README.txt](README.txt).
+Inoffizieller HD-Patch mit eigenem Launcher für die GOG-Version von *Blood II: The Chosen* + *The Nightmare Levels* unter Windows 10/11: dgVoodoo2 (Direct3D 11, bis 4K, MSAA), 60 fps, DSOAL + OpenAL Soft mit funktionierendem EAX (der Provider muss über den Namen gewählt werden), Maus-Fix mit dinputto8, Tastenbelegung im Launcher, optionales Hor+-Breitbild (eigener Patch im Speicher), randloses Vollbild, kein Admin-/XP-Modus. Launcher mit gleitenden Seiten in den Farben des Spielmenüs (Maus, Tastatur oder Controller, sucht beim Start nach Updates), Deutsch oder Englisch; Schriftzug und HD-Icon stammen zur Laufzeit aus dem eigenen Spiel. Ein Setup; die Deinstallation stellt den Spielordner byte-genau wieder her. Ausführlich: [README.txt](README.txt).
 
 Lizenz: PolyForm Noncommercial 1.0.0 – frei nutzen, weitergeben und verändern, aber nicht kommerziell; der Hinweis auf BockwurstWilly muss bleiben. Kommerzielle Nutzung nur nach Absprache.
 
-Made by BockwurstWilly using Claude
+Made by BockwurstWilly using generative AI

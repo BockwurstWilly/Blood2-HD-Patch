@@ -4,7 +4,7 @@
 # start state. A foreign DDraw.dll (another wrapper) sits in the folder before and must come back unchanged.
 # Then the update path from the last published version (out\release\Blood2HD_Patch_<old>\Blood2HD_Setup.exe).
 # GOG-like compatibility entries are set for the copy first and must come back after the uninstall.
-param([Parameter(Mandatory)] [string]$GameCopy, [string]$OldVersion = '1.2.2')
+param([Parameter(Mandatory)] [string]$GameCopy, [string]$OldVersion = '1.4')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $setup = Join-Path $root 'out\Blood2HD_Setup.exe'
@@ -69,6 +69,11 @@ try {
     Check (Test-Path "$GameCopy\_HDPatch\Blood2HD_Setup.exe") 'uninstaller copy'
     Check (Test-Path "$GameCopy\_HDPatch\README.txt") 'readme'
     Check (Test-Path "$GameCopy\Blood II - HD Launcher.lnk") 'shortcut in game folder'
+    Check ((Test-Path "$GameCopy\_HDPatch\blood2-hd.ico") -and (Get-Item "$GameCopy\_HDPatch\blood2-hd.ico").Length -gt 50000) 'HD icon made from the original launcher'
+    $sh = (New-Object -ComObject WScript.Shell).CreateShortcut("$GameCopy\Blood II - HD Launcher.lnk")
+    Check ($sh.IconLocation -like '*\_HDPatch\blood2-hd.ico,0') "shortcut uses the HD icon ($($sh.IconLocation))"
+    $k = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Blood2HDPatch' -ErrorAction SilentlyContinue
+    Check ($k -and $k.DisplayIcon -like '*blood2-hd.ico') 'Apps & Features shows the HD icon'
     $k = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Blood2HDPatch' -ErrorAction SilentlyContinue
     Check ($k -and $k.InstallLocation -eq $GameCopy) 'Apps & Features entry'
 
@@ -98,7 +103,7 @@ try {
     $snap = Join-Path $env:TEMP 'blood2hd_e2e_snap'
     if (Test-Path $snap) { Remove-Item $snap -Recurse -Force }
     Start-Process "$GameCopy\BLOOD2.EXE" -ArgumentList "/snapshot=$snap" -Wait
-    Check ((Get-ChildItem $snap -Filter 'launcher_*.png').Count -eq 6) 'launcher renders all pages from the installed copy'
+    Check ((Get-ChildItem $snap -Filter 'launcher_*.png').Count -eq 7) 'launcher renders all 7 pages from the installed copy'
     $rc = (Start-Process "$GameCopy\BLOOD2.EXE" -ArgumentList '/keys=original' -Wait -PassThru).ExitCode
     Check ($rc -eq 0 -and (Select-String "$GameCopy\autoexec.cfg" -Pattern 'rangebind "##keyboard" "##200" .* "Forward"' -Quiet)) 'original layout: Up = Forward'
 

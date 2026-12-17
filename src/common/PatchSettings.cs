@@ -120,6 +120,10 @@ namespace Blood2HD
         // mouse
         public bool InputWrapper = true;        // dinputto8: the game's DirectInput 1-7 calls go through DirectInput 8
 
+        // launcher
+        public bool UpdateCheck = true;         // look for a new release each time the launcher starts
+        public bool Sounds = true;              // menu sounds
+
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
         public static PatchSettings Load(string dir)
@@ -140,6 +144,8 @@ namespace Blood2HD
             s.Nightmares = ParseInt(hd.Get("Game", "Nightmares"), 1) != 0 && File.Exists(Path.Combine(dir, Game.NightmaresRez));
             s.SkipLogos = LogosHidden(dir);
             s.InputWrapper = File.Exists(Path.Combine(dir, InputWrapperDll));
+            s.UpdateCheck = ParseInt(hd.Get("Launcher", "UpdateCheck"), 1) != 0;
+            s.Sounds = ParseInt(hd.Get("Launcher", "Sounds"), 1) != 0;
             return s;
         }
 
@@ -156,6 +162,8 @@ namespace Blood2HD
             hd.Set("Sound", "Provider", Sound);
             hd.Set("Sound", "Hrtf", Hrtf);
             hd.Set("Game", "Nightmares", Nightmares ? "1" : "0");
+            hd.Set("Launcher", "UpdateCheck", UpdateCheck ? "1" : "0");
+            hd.Set("Launcher", "Sounds", Sounds ? "1" : "0");
             hd.Save();
             WriteVoodoo();
             WriteAlsoft();

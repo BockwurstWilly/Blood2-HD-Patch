@@ -2,42 +2,101 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
 using System.Globalization;
 using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace Blood2HD
 {
-    class LauncherForm : RetroForm
+    /// <summary>One settings line. Values live in PatchSettings / autoexec.cfg, so the Start page and the detail pages share them.</summary>
+    sealed class Row
     {
+        public string Label;
+        public RowKind Kind;
+        public Func<string> Value;
+        public Func<bool> IsOn;
+        public Action<int> Change;
+        public Action Activate;
+        public Func<bool> Enabled;             // null = always; locked rows are drawn without arrows and ignore input
+        public bool Locked { get { return Enabled != null && !Enabled(); } }
+    }
+
+    sealed class Page
+    {
+        public string Title, Name;
+        public Color C0, C1, C2;               // blade colour: centre, middle, rim
+        public readonly List<Row> Rows = new List<Row>();
+        public string Side;                    // "start" | "info" | null
+        public Func<string> Note;              // small text above the footer
+        public Func<Color> NoteColor;
+        public int Scroll;
+    }
+
+    /// <summary>
+    /// HD launcher in the "blades" style: every page is a curved blade, the others are stacked as silver strips with a
+    /// tab at the window edges, LB/RB slide them. Everything is drawn here (no child controls). Colours: the near-black
+    /// and ember of the game's own menu, one shade per page; the header shows the game's lettering, cut out of the
+    /// player's BLOOD2.REZ at start.
+    /// </summary>
+    sealed class LauncherForm : Form
+    {
+        // Layout (unscaled, 16:9)
+        const int W = 1024, H = 576, S = 36, C = 11, TB = 11, TabTop = 80, TabBot = 400;
+        const int HeadH = 72, FootH = 74, RowsTop = 92, RowH = 40, RowGap = 6, SideGap = 20, SideRows = 420;
+        readonly BladeCanvas canvas = new BladeCanvas
+        {
+            W = W, H = H, S = S, C = C, TB = TB, TabTop = TabTop, TabBot = TabBot, HeadH = HeadH, FootH = FootH,
+            Logo2a = "HD EDITION  ·  ", Logo2b = "v" + Version.Text,
+        };
+
         readonly string dir;
         readonly PatchSettings s;
         readonly GameCheck check;
         readonly AutoExec cfg;
+        readonly Pads pads = new Pads();
+        readonly MenuSounds sounds = new MenuSounds();
+        readonly System.Windows.Forms.Timer padTimer = new System.Windows.Forms.Timer { Interval = 50 };
+        readonly System.Windows.Forms.Timer animTimer = new System.Windows.Forms.Timer { Interval = 15 };
+        readonly ToolTip tip = new ToolTip { InitialDelay = 300, ReshowDelay = 100 };
+        readonly List<Page> pages = new List<Page>();
+        readonly string uninstSetup;
+        readonly string startLanguage;
+        string language;
+        readonly int startSens;
+        int sens;
+        Image labsLogo;
+        Bitmap backdrop, backdropPrepared;     // the skulls from the player's game, and their pale copy at the current size
+        float scale = 1f;          // window DPI / 96
+        float renderScale = 1f;    // scale of the surface currently drawn on (window or /snapshot bitmap)
 
-        readonly Panel content = new Panel();
-        readonly List<RetroButton> navButtons = new List<RetroButton>();
-        readonly List<Control> pages = new List<Control>();
-        readonly Label status = Theme.Label("", Theme.Small, Theme.TextDim);
-        readonly Label gameState = Theme.Label("", Theme.Small, Theme.TextDim);
-        readonly Timer statusTimer = new Timer { Interval = 4000 };
+        int cur, focus;
+        float[] edgeX;                         // animated left-edge x of the active / right-hand blades
+        PadKind activePadKind = PadKind.None;
+        bool snapshotMode;
+        string statusMessage;
+        DateTime statusUntil = DateTime.MinValue;
+        ushort prevButtons;
+        int prevAxisY, prevAxisX;
+        DateTime nextRepeat = DateTime.MinValue;
+        GameAction capture;                    // key binding waiting for a key
 
-        // graphics
-        ComboBox cbGameRes, cbMode, cbMsaa, cbAniso;
-        CheckBox chkVSync, chkWide;
-        // sound
-        ComboBox cb3d, cbHrtf;
-        // mouse & keyboard
-        CheckBox chkInvert, chkWrapper;
-        RetroSlider slSens, slFov;
-        Label lblFov;
-        Label lblSens;
-        DataGridView grid;
-        // game
-        CheckBox chkNightmares, chkLogos;
-        ComboBox cbLang;
+        UpdateInfo pendingUpdate;
+        string updateText;
+        bool updateBusy, updateChecked;
+
+        sealed class Hit { public RectangleF R; public Action OnClick; public Action<MouseEventArgs> OnPoint; public string Tip; public bool Hand = true; }
+        readonly List<Hit> hits = new List<Hit>();
+        string shownTip;
 
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+        // mouse speed: the axis scale of autoexec.cfg, shown as 1..60 (x 0.0002)
+        const double SensStep = 0.0002;
 
         public LauncherForm(string dir)
         {
@@ -45,613 +104,1012 @@ namespace Blood2HD
             check = Game.Check(dir);
             s = PatchSettings.Load(dir);
             cfg = AutoExec.Load(dir);
+            sounds.Enabled = s.Sounds;
+            startLanguage = language = T.Language;
+            startSens = sens = cfg.Exists ? Math.Max(1, Math.Min(60, (int)Math.Round(cfg.MouseScale / SensStep))) : 10;
+            uninstSetup = Path.Combine(dir, Game.PatchDir, Game.SetupExe);
+            updateText = s.UpdateCheck ? T.Get("i_upd_checking") : T.Get("btn_check_upd");
 
-            Text = "Blood II: The Chosen – HD Launcher";
+            Text = T.Get("title");
+            FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Theme.Back;
-            ForeColor = Theme.Text;
-            Font = Theme.Body;
             AutoScaleMode = AutoScaleMode.None;
-            ClientSize = new Size(880, 680);
-            DoubleBuffered = true;
-            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
+            BackColor = BladeCanvas.BgSilver;
+            KeyPreview = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
 
-            BuildLayout();
-            LoadValues();
-            ShowPage(0);
-            UpdateStatus();
-            ApplyFrame();
-            Theme.ScaleToDpi(this);
+            scale = BladeDpi.WindowDpi(this) / 96f;
+            ClientSize = new Size((int)Math.Round(W * scale), (int)Math.Round(H * scale));
+
+            var appIcon = BladeDpi.AppIcon(Path.Combine(dir, Game.PatchDir, GameArt.IconFile));
+            if (appIcon != null) Icon = appIcon;
+            labsLogo = Theme.Res("bockwurstwilly.png");
+            canvas.LogoImage = GameArt.Logo(dir);
+            backdrop = GameArt.Backdrop(dir);
+
+            BuildPages();
+            edgeX = new float[pages.Count];
+            for (int i = 0; i < pages.Count; i++) edgeX[i] = TargetEdge(i);
+
+            padTimer.Tick += OnPadTick;
+            padTimer.Start();
+            animTimer.Tick += OnAnimTick;
+            Shown += (o, e) => MaybeAutoCheckUpdate();
         }
 
-        // ---- layout ------------------------------------------------------------------------------
+        // ------------------------------------------------------------------ DPI
 
-        const int BannerH = 128, NavW = 190, BottomH = 52, StatusH = 24;
-        const int ContentH = 680 - BannerH - BottomH - StatusH;
-
-        void BuildLayout()
+        /// <summary>The handle already exists (DPI query in the constructor): centre again at the final size.</summary>
+        protected override void OnLoad(EventArgs e)
         {
-            var head = new Panel { Bounds = new Rectangle(0, 0, ClientSize.Width, BannerH) };
-            head.Paint += (o, e) => Banner.Paint(e.Graphics, head.ClientRectangle, "HD Launcher  " + Version.Text);
-            Controls.Add(head);
+            base.OnLoad(e);
+            CenterToScreen();
+        }
 
-            var nav = new Panel { Bounds = new Rectangle(0, BannerH, NavW, ContentH), BackColor = Theme.Back };
-            nav.Paint += (o, e) => Theme.Etch(e.Graphics, nav.Width - 2, 0, nav.Width - 2, nav.Height);
-            Controls.Add(nav);
-            string[] names = { T.Get("nav_gfx"), T.Get("nav_audio"), T.Get("nav_mouse"), T.Get("nav_keys"), T.Get("nav_game"), T.Get("nav_info") };
-            string[] icons = { "nav_gfx.png", "nav_snd.png", "nav_mouse.png", "nav_keys.png", "nav_game.png", "nav_info.png" };
-            for (int i = 0; i < names.Length; i++)
+        protected override void WndProc(ref Message m)
+        {
+            float sc = BladeDpi.HandleDpiChanged(this, ref m);
+            if (sc > 0)
             {
-                int page = i;
-                var b = Theme.Button(names[i]);
-                b.Font = Theme.Bold;
-                b.Image = Theme.Res(icons[i]);
-                b.Bounds = new Rectangle(12, 14 + i * 50, NavW - 26, 44);
-                b.Click += (o, e) => ShowPage(page);
-                nav.Controls.Add(b);
-                navButtons.Add(b);
-            }
-            var motto = Theme.Label(T.Get("motto"), Theme.Display(8.5f, FontStyle.Italic), Theme.TextDim);
-            motto.MaximumSize = new Size(NavW - 28, 0);
-            motto.Location = new Point(14, nav.Height - 62);
-            nav.Controls.Add(motto);
-
-            content.Bounds = new Rectangle(NavW, BannerH, ClientSize.Width - NavW, ContentH);
-            content.BackColor = Theme.Panel;
-            Controls.Add(content);
-
-            pages.Add(BuildGraphicsPage());
-            pages.Add(BuildAudioPage());
-            pages.Add(BuildMousePage());
-            pages.Add(BuildKeysPage());
-            pages.Add(BuildGamePage());
-            pages.Add(BuildInfoPage());
-            foreach (var p in pages)
-            {
-                p.Bounds = content.ClientRectangle;
-                p.Visible = false;
-                content.Controls.Add(p);
-            }
-
-            int by = BannerH + ContentH;
-            var bottom = new Panel { Bounds = new Rectangle(0, by, ClientSize.Width, BottomH), BackColor = Theme.Panel };
-            bottom.Paint += (o, e) => Theme.Etch(e.Graphics, 0, 0, bottom.Width, 0);
-            Controls.Add(bottom);
-            bottom.Controls.Add(Theme.CreditsLabel(new Point(16, 19)));
-
-            // the default button: Enter starts the game from anywhere but the key table
-            var play = Theme.Button(T.Get("btn_play"), true);
-            play.Bounds = new Rectangle(ClientSize.Width - 160, 9, 146, 34);
-            play.Click += (o, e) => Play();
-            var apply = Theme.Button(T.Get("btn_apply"));
-            apply.Bounds = new Rectangle(ClientSize.Width - 282, 10, 114, 32);
-            apply.Click += (o, e) => { if (SaveAll() && !LanguageChanged()) SetStatus(T.Get("st_saved"), Theme.Good); };
-            var close = Theme.Button(T.Get("btn_close"));
-            close.Bounds = new Rectangle(ClientSize.Width - 404, 10, 114, 32);
-            close.Click += (o, e) => Close();
-            bottom.Controls.AddRange(new Control[] { play, apply, close });
-
-            // status bar: two sunken panes, the last message and the game build
-            var bar = new Panel { Bounds = new Rectangle(0, by + BottomH, ClientSize.Width, StatusH), BackColor = Theme.Panel };
-            const int stateW = 300;
-            bar.Paint += (o, e) =>
-            {
-                Theme.Bevel(e.Graphics, new Rectangle(Theme.S(2), Theme.S(2), bar.Width - Theme.S(stateW) - Theme.S(6), bar.Height - Theme.S(4)), false);
-                Theme.Bevel(e.Graphics, new Rectangle(bar.Width - Theme.S(stateW) - Theme.S(2), Theme.S(2), Theme.S(stateW), bar.Height - Theme.S(4)), false);
-            };
-            Controls.Add(bar);
-            status.AutoSize = false;
-            status.AutoEllipsis = true;
-            status.Bounds = new Rectangle(8, 5, ClientSize.Width - stateW - 18, 16);
-            bar.Controls.Add(status);
-            gameState.AutoSize = false;
-            gameState.AutoEllipsis = true;
-            gameState.Bounds = new Rectangle(ClientSize.Width - stateW + 4, 5, stateW - 12, 16);
-            bar.Controls.Add(gameState);
-            statusTimer.Tick += (o, e) => ShowWarning();
-        }
-
-        void ShowPage(int index)
-        {
-            for (int i = 0; i < pages.Count; i++)
-            {
-                pages[i].Visible = i == index;
-                navButtons[i].Selected = i == index;
-            }
-        }
-
-        /// <summary>A page: one group frame titled with the page's name around its rows (see EndGroup).</summary>
-        Panel NewPage(string title, out int y)
-        {
-            var page = new Panel { BackColor = Theme.Panel };
-            int groupBottom = 0;
-            page.Tag = (Action<int>)(b => groupBottom = b);
-            page.Paint += (o, e) =>
-            {
-                if (groupBottom > 0)
-                    Theme.Group(e.Graphics, new Rectangle(Theme.S(GroupX), Theme.S(10), page.Width - Theme.S(2 * GroupX), Theme.S(groupBottom - 10)), title);
-            };
-            y = 36;
-            return page;
-        }
-
-        /// <summary>Closes the page's group frame below the last row.</summary>
-        static void EndGroup(Panel page, ref int y)
-        {
-            y += 8;
-            ((Action<int>)page.Tag)(y);
-            y += 6;
-        }
-
-        // every setting is one row: label left, control from ValueX; the row with the focus lights up
-        const int GroupX = 14, RowX = 24, RowW = 642, RowH = 36, ValueX = 220;
-
-        /// <summary>Height in layout units: combos and labels take theirs from the (already DPI-sized) font.</summary>
-        static int LayoutHeight(Control c)
-        {
-            return c is ComboBox || c is Label || c is RetroCheck ? Theme.Unscaled(c.Height) : c.Height;
-        }
-
-        RowPanel NewRow(Panel page, ref int y, string label, Control control)
-        {
-            var row = new RowPanel { Bounds = new Rectangle(RowX, y, RowW, RowH) };
-            if (label != null)
-            {
-                var l = Theme.Label(label);
-                l.Location = new Point(14, (RowH - LayoutHeight(l)) / 2);
-                row.Controls.Add(l);
-            }
-            if (control != null)
-            {
-                control.Location = new Point(ValueX, (RowH - LayoutHeight(control)) / 2);
-                row.Controls.Add(control);
-            }
-            page.Controls.Add(row);
-            y += RowH + 2;
-            return row;
-        }
-
-        /// <summary>A tick box in the value column; label null leaves the left side empty.</summary>
-        CheckBox Tick(Panel page, ref int y, string label, string text)
-        {
-            var t = Theme.Check(text);
-            NewRow(page, ref y, label, t);
-            return t;
-        }
-
-        // the one hint a page may have
-        Label Note(Panel page, ref int y, string text)
-        {
-            var info = Theme.Label(text, Theme.Body, Theme.TextDim);
-            info.MaximumSize = new Size(640, 0);
-            info.Location = new Point(RowX, y + 2);
-            page.Controls.Add(info);
-            y += Theme.TextHeight(info, 640) + 10;
-            return info;
-        }
-
-        RetroSlider Slider(Panel page, ref int y, string label, int min, int max, out Label value, int width = 260)
-        {
-            var sl = new RetroSlider { Minimum = min, Maximum = max, Width = width };
-            var row = NewRow(page, ref y, label, sl);
-            value = Theme.Label("", Theme.Bold, Theme.AccentLight);
-            value.Location = new Point(ValueX + width + 12, (RowH - LayoutHeight(value)) / 2);
-            row.Controls.Add(value);
-            return sl;
-        }
-
-        static DataGridView Table(int columns, int rows, bool selectable, int nameWeight = 30, int valueWeight = 20)
-        {
-            var g = new DataGridView
-            {
-                AllowUserToAddRows = false,
-                AllowUserToDeleteRows = false,
-                AllowUserToResizeRows = false,
-                AllowUserToResizeColumns = false,
-                ReadOnly = true,
-                MultiSelect = false,
-                SelectionMode = DataGridViewSelectionMode.CellSelect,
-                ScrollBars = ScrollBars.None,
-                RowHeadersVisible = false,
-                ColumnHeadersVisible = false,
-                BackgroundColor = Theme.Field,
-                BorderStyle = BorderStyle.FixedSingle,
-                GridColor = Color.FromArgb(46, 37, 34),
-                CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal,
-            };
-            var alt = Color.FromArgb(21, 16, 15);
-            g.DefaultCellStyle.BackColor = Theme.Field;
-            g.DefaultCellStyle.ForeColor = Theme.Text;
-            g.DefaultCellStyle.SelectionBackColor = selectable ? Theme.AccentDark : Theme.Field;
-            g.DefaultCellStyle.SelectionForeColor = Color.FromArgb(255, 242, 214);
-            g.AlternatingRowsDefaultCellStyle.BackColor = alt;
-            g.AlternatingRowsDefaultCellStyle.SelectionBackColor = selectable ? Theme.AccentDark : alt;
-            g.RowTemplate.Height = TextRenderer.MeasureText("Ag", Theme.Small).Height + Theme.S(2);
-            g.DefaultCellStyle.Font = Theme.Small;
-            // two entries per line: name, value, name, value
-            for (int c = 0; c < columns; c++)
-            {
-                g.Columns.Add("c" + c, "");
-                g.Columns[c].AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
-                g.Columns[c].FillWeight = c % 2 == 0 ? nameWeight : valueWeight;
-                g.Columns[c].SortMode = DataGridViewColumnSortMode.NotSortable;
-                if (c % 2 == 1)
-                    g.Columns[c].DefaultCellStyle.ForeColor = Theme.AccentLight;
-            }
-            g.Height = Theme.Unscaled(g.RowTemplate.Height) * rows + 2;
-            return g;
-        }
-
-        static ComboBox Options(int width, params string[] pairs)
-        {
-            var cb = Theme.Combo(width);
-            for (int i = 0; i + 1 < pairs.Length; i += 2)
-                cb.Items.Add(new Choice(pairs[i], pairs[i + 1]));
-            return cb;
-        }
-
-        static void Select(ComboBox cb, string value)
-        {
-            foreach (Choice c in cb.Items)
-            {
-                if (string.Equals(c.Value, value, StringComparison.OrdinalIgnoreCase))
-                {
-                    cb.SelectedItem = c;
-                    return;
-                }
-            }
-            // value set by hand in the ini: show it rather than silently replacing it
-            var custom = new Choice(value, T.Get("opt_custom", value));
-            cb.Items.Add(custom);
-            cb.SelectedItem = custom;
-        }
-
-        static string Value(ComboBox cb) { return ((Choice)cb.SelectedItem).Value; }
-
-        void ShowFov()
-        {
-            if (slFov == null || cbGameRes.SelectedItem == null)
+                scale = sc;
+                ClientSize = new Size((int)Math.Round(W * scale), (int)Math.Round(H * scale));
+                Invalidate();
                 return;
-            // without the widescreen fix the game keeps its own field of view
-            bool on = chkWide.Checked;
-            slFov.Enabled = on;
-            lblFov.ForeColor = on ? Theme.AccentLight : Theme.TextOff;
-            var res = Value(cbGameRes);
-            lblFov.Text = !on ? T.Get("gfx_fov_val", PatchSettings.FovOriginal)
-                : PatchSettings.IsWide(res)
-                ? T.Get("gfx_fov_wide", slFov.Value, (int)Math.Round(PatchSettings.VisibleFov(slFov.Value, res)))
-                : T.Get("gfx_fov_val", slFov.Value);
+            }
+            base.WndProc(ref m);
         }
 
-        /// <summary>The resolutions for the widescreen fix's state; keeps the choice when it is still offered.</summary>
-        void FillResolutions(string keep)
+        // ------------------------------------------------------------------ pages
+
+        Row Toggle(string key, Func<bool> get, Action<bool> set)
         {
-            bool wide = chkWide.Checked;
-            cbGameRes.Items.Clear();
-            var list = PatchSettings.GameResolutions(wide);
-            // the original picture without the fix, the fewest lines (largest HUD and text) with it
-            string recommended = wide ? list[0] : "640x480";
-            foreach (var r in list)
+            return new Row
+            {
+                Label = T.Get(key), Kind = RowKind.Toggle, IsOn = get,
+                Value = () => get() ? T.Get("on") : T.Get("off"),
+                Change = d => set(!get()),
+            };
+        }
+
+        Row Choice(string key, Func<string[]> items, Func<int> get, Action<int> set)
+        {
+            return new Row
+            {
+                Label = T.Get(key), Kind = RowKind.Choice,
+                Value = () => { var it = items(); return it[Math.Max(0, Math.Min(it.Length - 1, get()))]; },
+                Change = d => { int n = items().Length; set(((get() + d) % n + n) % n); },
+            };
+        }
+
+        Row Choice(string key, string[] items, Func<int> get, Action<int> set)
+        {
+            return Choice(key, () => items, get, set);
+        }
+
+        Row Number(string key, int min, int max, int step, Func<int> get, Action<int> set, Func<int, string> fmt)
+        {
+            return new Row
+            {
+                Label = T.Get(key), Kind = RowKind.Number,
+                Value = () => fmt(get()),
+                Change = d => set(Math.Max(min, Math.Min(max, get() + d * step))),
+            };
+        }
+
+        Row Act(string key, Func<string> value, Action act)
+        {
+            return new Row { Label = T.Get(key), Kind = RowKind.Action, Value = value, Activate = act };
+        }
+
+        Row Info(string key, Func<string> value)
+        {
+            return new Row { Label = T.Get(key), Kind = RowKind.Info, Value = value };
+        }
+
+        Page NewPage(string key, string name, int c0, int c1, int c2)
+        {
+            var p = new Page { Title = T.Get(key), Name = name, C0 = BladeCanvas.Rgb(c0), C1 = BladeCanvas.Rgb(c1), C2 = BladeCanvas.Rgb(c2) };
+            pages.Add(p);
+            return p;
+        }
+
+        // value lists in the order of the settings' ids
+        static readonly string[] Modes = { "fullscreen", "windowed" };
+        static readonly int[] MsaaValues = { 0, 2, 4, 8 };
+        static readonly int[] AnisoValues = { 0, 4, 8, 16 };
+        static readonly string[] SoundIds = { "eax", "ds3d", "miles2d", "none" };
+        static readonly string[] HrtfIds = { "auto", "true", "false" };
+        static readonly string[] Languages = { "auto", "de", "en" };
+
+        static int IndexOf<TV>(TV[] list, TV v) { return Math.Max(0, Array.IndexOf(list, v)); }
+
+        string[] ResolutionItems()
+        {
+            var list = PatchSettings.GameResolutions(s.Widescreen);
+            string recommended = s.Widescreen && list.Length > 0 ? list[0] : "640x480";
+            return list.Select(r =>
             {
                 var wh = PatchSettings.ParseResolution(r);
-                var text = T.Get(wide ? "gfx_res_wide" : "gfx_res_43", wh[0], wh[1]);
-                cbGameRes.Items.Add(new Choice(r, r == recommended ? T.Get("gfx_res_rec", text) : text));
-            }
-            if (keep != null && PatchSettings.IsWide(keep) == wide)
-                Select(cbGameRes, keep);
-            else
-                Select(cbGameRes, recommended);
+                var text = T.Get(s.Widescreen ? "gfx_res_wide" : "gfx_res_43", wh[0], wh[1]);
+                return r == recommended ? T.Get("gfx_res_rec", text) : text;
+            }).ToArray();
         }
 
-        // ---- pages -------------------------------------------------------------------------------
-
-        Control BuildGraphicsPage()
+        Row WideRow()
         {
-            int y;
-            var p = NewPage(T.Get("nav_gfx"), out y);
-            var cur = Display.Current();
-            NewRow(p, ref y, T.Get("gfx_monitor"), Theme.Label(T.Get("gfx_monitor_val", cur.Width, cur.Height), Theme.Bold, Theme.AccentLight));
-            // the Hor+ fix is optional: off = the game as released, 4:3 with bars
-            chkWide = Tick(p, ref y, T.Get("gfx_wide"), T.Get("gfx_wide_fix"));
-            chkWide.Enabled = PatchSettings.WidescreenPossible();
-            cbGameRes = Theme.Combo(320);
-            NewRow(p, ref y, T.Get("gfx_gameres"), cbGameRes);
-            slFov = Slider(p, ref y, T.Get("gfx_fov"), PatchSettings.FovMin, PatchSettings.FovMax, out lblFov, 200);
-            slFov.ValueChanged += (o, e) => ShowFov();
-            cbGameRes.SelectedIndexChanged += (o, e) => ShowFov();
-            chkWide.CheckedChanged += (o, e) =>
-            {
-                if (cbGameRes.SelectedItem == null)
-                    return;
-                FillResolutions(null);
-                ShowFov();
-            };
-            cbMode = Options(320, "fullscreen", T.Get("gfx_mode_fs"), "windowed", T.Get("gfx_mode_win"));
-            NewRow(p, ref y, T.Get("gfx_mode"), cbMode);
-            cbMsaa = Options(320, "0", T.Get("gfx_off"), "2", "2x MSAA", "4", "4x MSAA", "8", "8x MSAA");
-            NewRow(p, ref y, T.Get("gfx_aa"), cbMsaa);
-            cbAniso = Options(320, "0", T.Get("gfx_af_app"), "4", T.Get("gfx_af_x", 4), "8", T.Get("gfx_af_x", 8), "16", T.Get("gfx_af_x", 16));
-            NewRow(p, ref y, T.Get("gfx_af"), cbAniso);
-            // the game logic runs per frame: above 60 fps cutscenes race and cut off speech, the mouse judders
-            NewRow(p, ref y, T.Get("gfx_fps"), Theme.Label(T.Get("gfx_fps_fixed"), Theme.Bold, Theme.AccentLight));
-            chkVSync = Tick(p, ref y, T.Get("gfx_vsync"), T.Get("on"));
-            var cpl = Theme.Button(T.Get("gfx_cpl"));
-            cpl.Size = new Size(180, 30);
-            cpl.Click += (o, e) =>
-            {
-                var exe = Path.Combine(dir, "dgVoodooCpl.exe");
-                if (File.Exists(exe) && SaveAll())
-                    Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = dir });
-            };
-            NewRow(p, ref y, T.Get("gfx_cpl_row"), cpl);
-            EndGroup(p, ref y);
-            // the weapon model is drawn with the same camera: a smaller FOV zooms it out of the bottom edge
-            Note(p, ref y, T.Get("gfx_fov_hint"));
-            return p;
+            if (!PatchSettings.WidescreenPossible())
+                return Info("gfx_wide_row", () => T.Get("gfx_wide_na"));
+            return Toggle("gfx_wide_row", () => s.Widescreen, v => { s.Widescreen = v; s.Normalize(); });
         }
 
-        Control BuildAudioPage()
+        Row SoundRow()
         {
-            int y;
-            var p = NewPage(T.Get("nav_audio"), out y);
-            cb3d = Options(320, "eax", T.Get("au_eax"), "ds3d", T.Get("au_ds3d"), "miles2d", T.Get("au_miles2d"), "none", T.Get("au_none"));
-            NewRow(p, ref y, T.Get("au_3d"), cb3d);
-            cbHrtf = Options(320, "auto", T.Get("au_hrtf_auto"), "true", T.Get("au_hrtf_on"), "false", T.Get("au_hrtf_off"));
-            NewRow(p, ref y, T.Get("au_hrtf"), cbHrtf);
-            // OpenAL Soft mixes for the speaker setup Windows reports
+            return Choice("au_3d", new[] { T.Get("au_eax"), T.Get("au_ds3d"), T.Get("au_miles2d"), T.Get("au_none") },
+                () => IndexOf(SoundIds, s.Sound), v => s.Sound = SoundIds[v]);
+        }
+
+        Row NightmaresRow()
+        {
+            if (!check.Nightmares) return Info("ga_nightmares", () => T.Get("off"));
+            return Toggle("ga_nightmares", () => s.Nightmares, v => s.Nightmares = v);
+        }
+
+        /// <summary>Modern (WASD) / Original (1998) / Custom: which template the bindings match; changing it applies one.</summary>
+        Row LayoutRow(string key = "keys_layout")
+        {
+            var names = new[] { T.Get("keys_modern"), T.Get("keys_original"), T.Get("keys_custom") };
+            if (!cfg.Exists) return Info(key, () => T.Get("mo_sens_na"));
+            return new Row
+            {
+                Label = T.Get(key), Kind = RowKind.Choice,
+                Value = () => names[CurrentLayout()],
+                Change = d =>
+                {
+                    int next = CurrentLayout() == 0 ? 1 : 0;
+                    cfg.Apply(next == 0 ? AutoExec.ModernLayout() : AutoExec.OriginalLayout());
+                },
+            };
+        }
+
+        int CurrentLayout()
+        {
+            Func<Dictionary<string, GameKey>, bool> matches = l => l.All(kv =>
+            {
+                var k = cfg.Get(AutoExec.Action(kv.Key));
+                return k.HasValue && k.Value.Equals(kv.Value);
+            });
+            if (matches(AutoExec.ModernLayout())) return 0;
+            if (matches(AutoExec.OriginalLayout())) return 1;
+            return 2;
+        }
+
+        void BuildPages()
+        {
+            Func<int, string> deg = v => T.Get("gfx_fov_val", v);
+
+            // ember family of the game's menu: one shade per page, Info the calmest
+            var start = NewPage("nav_start", "home", 0x7a3410, 0x2e1206, 0x0c0503);
+            start.Side = "start";
+            start.Rows.Add(WideRow());
+            start.Rows.Add(Toggle("mo_wrapper", () => s.InputWrapper, v => s.InputWrapper = v));
+            start.Rows.Add(SoundRow());
+            start.Rows.Add(LayoutRow("keys_title"));
+            start.Rows.Add(NightmaresRow());
+            start.Rows.Add(Toggle("ga_logos", () => s.SkipLogos, v => s.SkipLogos = v));
+
+            var gfx = NewPage("nav_gfx", "graphics", 0x74280f, 0x2b0f06, 0x0b0402);
+            gfx.Rows.Add(Choice("gfx_mode", new[] { T.Get("gfx_mode_fs"), T.Get("gfx_mode_win") }, () => IndexOf(Modes, s.Mode), v => s.Mode = Modes[v]));
+            gfx.Rows.Add(WideRow());
+            gfx.Rows.Add(Choice("gfx_gameres", ResolutionItems,
+                () => Math.Max(0, Array.IndexOf(PatchSettings.GameResolutions(s.Widescreen), s.GameResolution)),
+                v => { s.GameResolution = PatchSettings.GameResolutions(s.Widescreen)[v]; s.Normalize(); }));
+            gfx.Rows.Add(new Row
+            {
+                Label = T.Get("gfx_fov"),
+                Kind = RowKind.Number,
+                Value = () => !s.Widescreen ? T.Get("gfx_fov_off")
+                    : PatchSettings.IsWide(s.GameResolution) ? T.Get("gfx_fov_wide", s.Fov, (int)Math.Round(PatchSettings.VisibleFov(s.Fov, s.GameResolution)))
+                    : deg(s.Fov),
+                Change = d => s.Fov = Math.Max(PatchSettings.FovMin, Math.Min(PatchSettings.FovMax, s.Fov + d)),
+                Enabled = () => s.Widescreen,
+            });
+            gfx.Rows.Add(Choice("gfx_aa", new[] { T.Get("gfx_off"), "2x MSAA", "4x MSAA", "8x MSAA" }, () => IndexOf(MsaaValues, s.Msaa), v => s.Msaa = MsaaValues[v]));
+            gfx.Rows.Add(Choice("gfx_af", new[] { T.Get("gfx_af_app"), T.Get("gfx_af_x", 4), T.Get("gfx_af_x", 8), T.Get("gfx_af_x", 16) },
+                () => IndexOf(AnisoValues, s.Anisotropy <= 1 ? 0 : s.Anisotropy), v => s.Anisotropy = AnisoValues[v]));
+            gfx.Rows.Add(Toggle("gfx_vsync", () => s.VSync, v => s.VSync = v));
+            gfx.Rows.Add(Info("gfx_fps", () => T.Get("gfx_fps_fixed")));
+            gfx.Rows.Add(Act("gfx_cpl_row", () => T.Get("gfx_cpl"), OpenVoodooCpl));
+            gfx.Note = () => s.Widescreen ? T.Get("gfx_fov_hint") : null;
+            gfx.NoteColor = () => Color.FromArgb(200, 255, 255, 255);
+
+            var snd = NewPage("nav_audio", "sound", 0x6a2016, 0x280b07, 0x0b0303);
+            snd.Rows.Add(SoundRow());
+            snd.Rows.Add(Choice("au_hrtf", new[] { T.Get("au_hrtf_auto"), T.Get("au_hrtf_on"), T.Get("au_hrtf_off") }, () => IndexOf(HrtfIds, s.Hrtf), v => s.Hrtf = HrtfIds[v]));
             var spk = Speakers.Config();
-            var row = NewRow(p, ref y, T.Get("au_windows"), Theme.Label(spk == null ? T.Get("spk_unknown") : T.Get(spk), Theme.Bold, Theme.AccentLight));
-            var open = Theme.Button(T.Get("au_open"));
-            open.Bounds = new Rectangle(ValueX + 130, (RowH - 30) / 2, 190, 30);
-            open.Click += (o, e) => { try { Process.Start("control.exe", "mmsys.cpl"); } catch (Exception) { } };
-            row.Controls.Add(open);
-            EndGroup(p, ref y);
-            Note(p, ref y, T.Get("au_volume"));
-            return p;
-        }
+            snd.Rows.Add(Info("au_windows", () => spk == null ? T.Get("spk_unknown") : T.Get(spk)));
+            snd.Rows.Add(Act("au_open", () => T.Get("act_open"), () => { try { Process.Start("control.exe", "mmsys.cpl"); } catch (Exception) { } }));
+            snd.Note = () => T.Get("au_volume");
+            snd.NoteColor = () => Color.FromArgb(200, 255, 255, 255);
 
-        // mouse speed: the axis scale of autoexec.cfg, shown as 1..100 (x 0.0002)
-        const double SensStep = 0.0002;
-
-        Control BuildMousePage()
-        {
-            int y;
-            var p = NewPage(T.Get("nav_mouse"), out y);
-            slSens = Slider(p, ref y, T.Get("mo_sens"), 1, 60, out lblSens);
-            slSens.ValueChanged += (o, e) => lblSens.Text = slSens.Value.ToString(Inv);
-            slSens.Enabled = cfg.Exists;
-            chkInvert = Tick(p, ref y, null, T.Get("mo_invert"));
-            chkInvert.Enabled = cfg.Exists;
-            chkWrapper = Tick(p, ref y, null, T.Get("mo_wrapper"));
-            EndGroup(p, ref y);
-            if (!cfg.Exists)
-                Note(p, ref y, T.Get("keys_nofile")).ForeColor = Theme.Warn;
-            return p;
-        }
-
-        Control BuildKeysPage()
-        {
-            int y;
-            var p = NewPage(T.Get("nav_keys"), out y);
-            var hint = Note(p, ref y, cfg.Exists ? T.Get("keys_hint") : T.Get("keys_nofile"));
-            if (!cfg.Exists)
-                hint.ForeColor = Theme.Warn;
-            grid = Table(4, Half, true);
-            grid.Location = new Point(RowX, y);
-            grid.Width = RowW;
-            grid.Enabled = cfg.Exists;
-            grid.CellDoubleClick += (o, e) => EditKey(ActionAt(e.RowIndex, e.ColumnIndex));
-            grid.KeyDown += (o, e) =>
-            {
-                if (e.KeyCode == Keys.Enter && grid.CurrentCell != null) { EditKey(ActionAt(grid.CurrentCell.RowIndex, grid.CurrentCell.ColumnIndex)); e.Handled = true; }
-            };
-            p.Controls.Add(grid);
-
-            int by = grid.Bottom + 10;
-            var edit = Theme.Button(T.Get("keys_edit"));
-            edit.Bounds = new Rectangle(RowX, by, 140, 30);
-            edit.Click += (o, e) => { if (grid.CurrentCell != null) EditKey(ActionAt(grid.CurrentCell.RowIndex, grid.CurrentCell.ColumnIndex)); };
-            var original = Theme.Button(T.Get("keys_original"));
-            original.Bounds = new Rectangle(RowX + RowW - 152, by, 152, 30);
-            original.Click += (o, e) => { cfg.Apply(AutoExec.OriginalLayout()); FillKeys(); };
-            var modern = Theme.Button(T.Get("keys_modern"));
-            modern.Bounds = new Rectangle(original.Left - 168, by, 160, 30);
-            modern.Click += (o, e) => { cfg.Apply(AutoExec.ModernLayout()); FillKeys(); };
-            foreach (var b in new[] { edit, modern, original })
-                b.Enabled = cfg.Exists;
-            p.Controls.AddRange(new Control[] { edit, modern, original });
-            y = by + 30;
-            EndGroup(p, ref y);
-            return p;
-        }
-
-        Control BuildGamePage()
-        {
-            int y;
-            var p = NewPage(T.Get("nav_game"), out y);
-            chkNightmares = Tick(p, ref y, null, check.Nightmares ? T.Get("ga_nightmares") : T.Get("ga_nightmares_missing"));
-            chkNightmares.Enabled = check.Nightmares;
-            chkLogos = Tick(p, ref y, null, T.Get("ga_logos"));
-            // language: the window is rebuilt in the new language (settings are saved first)
-            cbLang = Options(320, "auto", T.Get("lang_auto"), "de", "Deutsch", "en", "English");
-            NewRow(p, ref y, T.Get("ga_lang"), cbLang);
-            EndGroup(p, ref y);
-            return p;
-        }
-
-        Control BuildInfoPage()
-        {
-            int y;
-            var p = NewPage(T.Get("nav_info"), out y);
-            // the patch's icon beside the text
-            const int textX = RowX + 92, textW = RowW - 92;
-            var icon = Theme.Logo(new Rectangle(RowX, y, 80, 80), Theme.Panel, "icon.png");
-            if (icon != null)
-                p.Controls.Add(icon);
-            var head = Theme.Label(T.Get("info_line"), Theme.Bold, Theme.Text);
-            head.MaximumSize = new Size(textW, 0);
-            head.Location = new Point(textX, y + 2);
-            p.Controls.Add(head);
-            y += Theme.TextHeight(head, textW) + 12;
-            var text = Theme.Label(T.Get("info_components"));
-            text.MaximumSize = new Size(textW, 0);
-            text.Location = new Point(textX, y);
-            p.Controls.Add(text);
-            y += Theme.TextHeight(text, textW) + 14;
-
-            var open = Theme.Button(T.Get("info_open"));
-            open.Bounds = new Rectangle(textX, y, 180, 30);
-            open.Click += (o, e) => Process.Start("explorer.exe", "\"" + dir + "\"");
-            var readme = Theme.Button(T.Get("info_readme"));
-            readme.Bounds = new Rectangle(open.Right + 8, y, 150, 30);
-            readme.Click += (o, e) =>
-            {
-                var r = Path.Combine(dir, @"_HDPatch\README.txt");
-                if (File.Exists(r)) Process.Start("notepad.exe", "\"" + r + "\"");
-            };
-            var remove = Theme.Button(T.Get("info_uninstall"));
-            remove.Bounds = new Rectangle(readme.Right + 8, y, 180, 30);
-            remove.Click += (o, e) =>
-            {
-                // the uninstaller replaces this launcher with the original: start it, then get out of its way
-                var u = Path.Combine(dir, PatchDir, "Blood2HD_Setup.exe");
-                if (!File.Exists(u))
-                    return;
-                Process.Start(new ProcessStartInfo(u, "/uninstall") { WorkingDirectory = dir });
-                Close();
-            };
-            p.Controls.AddRange(new Control[] { open, readme, remove });
-
-            // small at the bottom: version, game build, folder
-            var state = !check.Ok ? T.Get("info_problems") + " " + string.Join(" | ", check.Problems)
-                : check.Version + (check.Tested ? "" : " – " + T.Get("info_untested"));
-            var small = Theme.Label(T.Get("info_small", Version.Text, state, dir), Theme.Small, check.Ok ? Theme.TextDim : Theme.Warn);
-            small.MaximumSize = new Size(RowW, 0);
-            int groupEnd = ContentH - 10, smallH = Theme.TextHeight(small, RowW);
-            small.Location = new Point(RowX, groupEnd - smallH - 10);
-            p.Controls.Add(small);
-
-            // BockwurstWilly Labs, centred between the buttons and the small print
-            int top = open.Bottom + 10, ls = Math.Min(100, small.Top - top - 8);
-            if (ls >= 56)
-            {
-                var logo = Theme.Logo(new Rectangle((remove.Right + open.Left - ls) / 2, top, ls, ls), Theme.Panel, "bockwurstwilly.png");
-                if (logo != null)
-                    p.Controls.Add(logo);
-            }
-            y = groupEnd - 8;
-            EndGroup(p, ref y);
-            return p;
-        }
-
-        const string PatchDir = "_HDPatch";
-
-        // ---- values --------------------------------------------------------------------------------
-
-        void LoadValues()
-        {
-            chkWide.Checked = s.Widescreen;
-            FillResolutions(s.GameResolution);
-            Select(cbMode, s.Mode);
-            Select(cbMsaa, s.Msaa.ToString(Inv));
-            Select(cbAniso, s.Anisotropy <= 1 ? "0" : s.Anisotropy.ToString(Inv));
-            chkVSync.Checked = s.VSync;
-            slFov.Value = s.Fov;
-            ShowFov();
-
-            Select(cb3d, s.Sound);
-            Select(cbHrtf, s.Hrtf);
-
-            slSens.Value = Math.Max(1, (int)Math.Round(cfg.MouseScale / SensStep));
-            lblSens.Text = slSens.Value.ToString(Inv);
-            chkInvert.Checked = cfg.InvertMouse;
-            chkWrapper.Checked = s.InputWrapper;
-            FillKeys();
-
-            chkNightmares.Checked = s.Nightmares;
-            chkLogos.Checked = s.SkipLogos;
-            Select(cbLang, T.Language);
-        }
-
-        void TakeValues()
-        {
-            s.GameResolution = Value(cbGameRes);
-            s.Mode = Value(cbMode);
-            s.Msaa = int.Parse(Value(cbMsaa), Inv);
-            s.Anisotropy = int.Parse(Value(cbAniso), Inv);
-            s.VSync = chkVSync.Checked;
-            s.Widescreen = chkWide.Checked;
-            s.Fov = slFov.Value;
-            s.Normalize();
-
-            s.Sound = Value(cb3d);
-            s.Hrtf = Value(cbHrtf);
-
+            var mouse = NewPage("nav_mouse", "mouse", 0x7a4218, 0x2e1809, 0x0c0603);
+            mouse.Rows.Add(Toggle("mo_wrapper", () => s.InputWrapper, v => s.InputWrapper = v));
             if (cfg.Exists)
             {
-                // only write the speed when it was moved: the game's own slider keeps its exact value otherwise
-                if (slSens.Value != Math.Max(1, (int)Math.Round(cfg.MouseScale / SensStep)))
-                    cfg.MouseScale = slSens.Value * SensStep;
-                cfg.InvertMouse = chkInvert.Checked;
+                mouse.Rows.Add(Number("mo_sens", 1, 60, 1, () => sens, v => sens = v, v => v.ToString(Inv)));
+                mouse.Rows.Add(Toggle("mo_invert", () => cfg.InvertMouse, v => cfg.InvertMouse = v));
+            }
+            else
+            {
+                mouse.Rows.Add(Info("mo_sens", () => T.Get("mo_sens_na")));
+                mouse.Rows.Add(Info("mo_invert", () => T.Get("mo_sens_na")));
             }
 
-            s.InputWrapper = chkWrapper.Checked;
-            s.Nightmares = chkNightmares.Checked;
-            s.SkipLogos = chkLogos.Checked;
-            // stored with the other settings (also when the player starts the game right away)
-            try { T.SaveLanguage(dir, Value(cbLang)); } catch (Exception) { }
-        }
-
-        /// <summary>A new launcher language takes a restart: the window is built once, in one language.</summary>
-        bool LanguageChanged()
-        {
-            if (Value(cbLang) == T.Language)
-                return false;
-            Application.Restart();
-            return true;
-        }
-
-        int Half { get { return (AutoExec.Actions.Length + 1) / 2; } }
-
-        int ActionAt(int row, int col)
-        {
-            if (row < 0 || col < 0)
-                return -1;
-            int i = row + (col >= 2 ? Half : 0);
-            return i < AutoExec.Actions.Length ? i : -1;
-        }
-
-        void FillKeys()
-        {
-            var keep = grid.CurrentCell != null ? new Point(grid.CurrentCell.ColumnIndex, grid.CurrentCell.RowIndex) : Point.Empty;
-            grid.Rows.Clear();
-            var all = AutoExec.Actions;
-            for (int r = 0; r < Half; r++)
-            {
-                var b = r + Half < all.Length ? all[r + Half] : null;
-                grid.Rows.Add(all[r].Name, cfg.KeyText(all[r]), b != null ? b.Name : "", b != null ? cfg.KeyText(b) : "");
-            }
-            if (grid.Rows.Count > 0)
-                grid.CurrentCell = grid.Rows[Math.Min(keep.Y, grid.Rows.Count - 1)].Cells[keep.X];
-        }
-
-        void EditKey(int index)
-        {
-            if (index < 0 || !cfg.Exists)
-                return;
-            var a = AutoExec.Actions[index];
-            using (var dlg = new KeyBindDialog(a))
-            {
-                if (dlg.ShowDialog(this) == DialogResult.OK && dlg.Result.HasValue)
+            var bind = NewPage("nav_bind", "bindings", 0x66200e, 0x260b05, 0x0a0302);
+            bind.Rows.Add(LayoutRow());
+            if (cfg.Exists)
+                foreach (var a in AutoExec.Actions)
                 {
-                    cfg.Assign(a, dlg.Result.Value);
-                    FillKeys();
+                    var act = a;
+                    bind.Rows.Add(new Row
+                    {
+                        Label = act.Name, Kind = RowKind.Action,
+                        Value = () => capture == act ? T.Get("keys_capture") : (cfg.KeyText(act) ?? T.Get("keys_none")),
+                        Activate = () => { capture = capture == act ? null : act; },
+                    });
+                }
+            else
+            {
+                bind.Note = () => T.Get("keys_nofile");
+                bind.NoteColor = () => Color.FromArgb(255, 255, 196, 170);
+            }
+
+            var game = NewPage("nav_game", "game", 0x621a10, 0x250906, 0x0a0202);
+            game.Rows.Add(NightmaresRow());
+            game.Rows.Add(Toggle("ga_logos", () => s.SkipLogos, v => s.SkipLogos = v));
+            game.Rows.Add(Choice("ga_lang", new[] { T.Get("lang_auto"), "Deutsch", "English" }, () => IndexOf(Languages, language), v => language = Languages[v]));
+
+            var info = NewPage("nav_info", "info", 0x34302e, 0x1c1918, 0x0b0a09);
+            info.Side = "info";
+            info.Rows.Add(Toggle("i_upd_auto", () => s.UpdateCheck, v => s.UpdateCheck = v));
+            info.Rows.Add(Act("i_upd_row", () => updateText, OnUpdateAction));
+            info.Rows.Add(Toggle("s_sounds", () => s.Sounds, v => { s.Sounds = v; sounds.Enabled = v; }));
+            info.Rows.Add(Act("info_open", () => T.Get("act_open"), () =>
+            {
+                try { Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true }); } catch (Exception) { }
+            }));
+            info.Rows.Add(Act("info_readme", () => T.Get("act_open"), () =>
+            {
+                var r = Path.Combine(dir, Game.PatchDir, "README.txt");
+                if (File.Exists(r)) try { Process.Start("notepad.exe", "\"" + r + "\""); } catch (Exception) { }
+            }));
+            if (File.Exists(uninstSetup))
+                info.Rows.Add(Act("info_uninstall", () => T.Get("act_remove"), () =>
+                {
+                    // the uninstaller replaces this launcher with the original: start it, then get out of its way
+                    Process.Start(new ProcessStartInfo(uninstSetup, "/uninstall") { WorkingDirectory = dir, UseShellExecute = false });
+                    Close();
+                }));
+            info.Note = () => T.Get("i_patch") + "  ·  " + T.Get("i_license") + "  ·  " + T.Get("i_game", GameState()) + "\n" + T.Get("i_thirdparty");
+            info.NoteColor = () => check.Ok ? Color.FromArgb(200, 255, 255, 255) : Color.FromArgb(255, 255, 196, 170);
+        }
+
+        string GameState()
+        {
+            return !check.Ok ? T.Get("info_problems") + " " + string.Join(" | ", check.Problems)
+                : check.Version + (check.Tested ? "" : " – " + T.Get("info_untested"));
+        }
+
+        // ------------------------------------------------------------------ blade layout
+
+        float TargetEdge(int i)
+        {
+            int n = pages.Count;
+            return i == cur ? cur * S - 3 : i > cur ? W - (n - i) * S : (i + 1) * S;
+        }
+
+        // ------------------------------------------------------------------ painting
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            hits.Clear();
+            renderScale = scale;
+            BladeDpi.Paint(e, this, scale, ref backBuffer, Render);
+        }
+
+        Bitmap backBuffer;
+
+        void Render(Graphics g)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            using (var bg = new SolidBrush(BladeCanvas.BgSilver)) g.FillRectangle(bg, 0, 0, W, H);
+
+            DrawActive(g);
+            for (int i = cur - 1; i >= 0; i--) DrawStrip(g, i, true);
+            for (int i = cur + 1; i < pages.Count; i++) DrawStrip(g, i, false);
+        }
+
+        void DrawStrip(Graphics g, int i, bool left)
+        {
+            float edge = left ? (i + 1) * S : edgeX[i];
+            int idx = i;
+            RectangleF r;
+            if (sliding && !snapshotMode && !slideCacheOff) r = DrawStripCached(g, i, left, edge);
+            else r = canvas.DrawStrip(g, pages[i].Title, left, edge, i);
+            hits.Add(new Hit { R = r, OnClick = () => SelectPage(idx) });
+        }
+
+        // While sliding the strips are drawn from prepared pictures too: a strip only shifts sideways with its edge, so one
+        // picture of its visible band per strip and side is enough (gradients and rotated text cost several ms at 200 %).
+        readonly Dictionary<int, Bitmap> stripCache = new Dictionary<int, Bitmap>();
+        float stripScale;
+
+        /// <summary>Quiet time: prepare one missing strip picture (all strips, both sides), so no slide starts with a hitch.</summary>
+        void PrepareOneStrip()
+        {
+            for (int i = 0; i < pages.Count; i++)
+                foreach (var left in new[] { true, false })
+                    if (!stripCache.ContainsKey(i * 2 + (left ? 1 : 0))) { StripPicture(i, left); return; }
+        }
+
+        RectangleF DrawStripCached(Graphics g, int i, bool left, float edge)
+        {
+            float m = C + TB + 6;
+            float e0 = left ? S + m : m;   // the edge inside the picture; the band starts at 0
+            var bmp = StripPicture(i, left);
+            int pw = bmp.Width, ph = bmp.Height;
+            // whole device pixels, so the strip stays sharp while it moves
+            float x = (float)Math.Round((edge - e0) * renderScale) / renderScale;
+            var st = g.Save();
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.CompositingQuality = CompositingQuality.HighSpeed;
+            g.DrawImage(bmp, new RectangleF(x, 0, pw / renderScale, H), new RectangleF(0, 0, pw, ph), GraphicsUnit.Pixel);
+            g.Restore(st);
+            return left ? new RectangleF(i * S, 0, S + TB, H) : new RectangleF(edge - TB, 0, S + TB, H);
+        }
+
+        Bitmap StripPicture(int i, bool left)
+        {
+            float m = C + TB + 6, bandW = S + 2 * m;
+            float e0 = left ? S + m : m;
+            int pw = (int)Math.Ceiling(bandW * renderScale), ph = (int)Math.Round(H * renderScale);
+            if (stripScale != renderScale)
+            {
+                foreach (var b in stripCache.Values) b.Dispose();
+                stripCache.Clear();
+                stripScale = renderScale;
+            }
+            int key = i * 2 + (left ? 1 : 0);
+            Bitmap bmp;
+            if (!stripCache.TryGetValue(key, out bmp))
+            {
+                // a new bitmap carries the screen DPI: set 96 and always draw it with explicit rectangles
+                bmp = new Bitmap(pw, ph, PixelFormat.Format32bppPArgb);
+                bmp.SetResolution(96, 96);
+                using (var sg = Graphics.FromImage(bmp))
+                {
+                    sg.SmoothingMode = SmoothingMode.AntiAlias;
+                    sg.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                    sg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    sg.ScaleTransform(renderScale, renderScale);
+                    canvas.DrawStrip(sg, pages[i].Title, left, e0, i);
+                }
+                stripCache[key] = bmp;
+            }
+            return bmp;
+        }
+
+        // While a blade slides its content does not change, it only moves: it is drawn once into this bitmap (at its
+        // final place, real pixel size) and then just shifted. A full render at 200 % takes far longer than the 15 ms
+        // animation step, which made the sliding stutter. After the slide the blade is drawn normally again. The
+        // neighbours' pictures are prepared ahead in idle time, so the first frame of a slide has no hitch either.
+        bool sliding;
+        bool slideCacheOff;   // /bench only: measure the old full render per frame
+        readonly Dictionary<int, Bitmap> slideCache = new Dictionary<int, Bitmap>();
+        float slideScale;
+        DateTime lastChange = DateTime.UtcNow;
+
+        /// <summary>Something on the pages changed (value, focus, status, controller): prepared pictures are outdated.</summary>
+        void DropSlideCache()
+        {
+            lastChange = DateTime.UtcNow;
+            foreach (var b in slideCache.Values) b.Dispose();
+            slideCache.Clear();
+        }
+
+        /// <summary>Draws page i (focus on its first row, as after LB/RB) at its final place into a bitmap at real pixel size.</summary>
+        Bitmap BuildSlideCache(int i)
+        {
+            int pw = (int)Math.Round(W * renderScale), ph = (int)Math.Round(H * renderScale);
+            int keepCur = cur, keepFocus = focus;
+            var keepHits = new List<Hit>(hits);
+            var bmp = new Bitmap(pw, ph, PixelFormat.Format32bppPArgb);
+            bmp.SetResolution(96, 96);
+            try
+            {
+                cur = i;
+                if (i != keepCur) focus = 0;
+                using (var cg = Graphics.FromImage(bmp))
+                {
+                    cg.SmoothingMode = SmoothingMode.AntiAlias;
+                    cg.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                    cg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    cg.ScaleTransform(renderScale, renderScale);
+                    DrawActiveAt(cg, TargetEdge(i));
                 }
             }
+            finally
+            {
+                cur = keepCur;
+                focus = keepFocus;
+                hits.Clear();
+                hits.AddRange(keepHits);
+            }
+            return bmp;
         }
 
-        // ---- actions -------------------------------------------------------------------------------
+        /// <summary>Quiet time (0.4 s without changes): prepare the pictures of the pages next to the current one.</summary>
+        void PrepareNeighbours()
+        {
+            if (sliding || snapshotMode || IsDisposed || !Visible || Opacity == 0 || Form.ActiveForm != this || capture != null) return;
+            if ((DateTime.UtcNow - lastChange).TotalMilliseconds < 400) return;
+            if (slideScale != scale) { DropSlideCache(); slideScale = scale; }
+            float keep = renderScale;
+            renderScale = scale;
+            foreach (var i in new[] { cur + 1, cur - 1 })
+            {
+                if (i < 0 || i >= pages.Count || slideCache.ContainsKey(i)) continue;
+                slideCache[i] = BuildSlideCache(i);
+                renderScale = keep;
+                return;   // one per call, the window stays responsive
+            }
+            PrepareOneStrip();
+            renderScale = keep;
+        }
+
+        void DrawActive(Graphics g)
+        {
+            float target = TargetEdge(cur);
+            if (sliding && !snapshotMode && !slideCacheOff && edgeX[cur] >= target)
+            {
+                int pw = (int)Math.Round(W * renderScale), ph = (int)Math.Round(H * renderScale);
+                if (slideScale != renderScale) { DropSlideCache(); slideScale = renderScale; }
+                Bitmap cache;
+                if (!slideCache.TryGetValue(cur, out cache) || cache.Width != pw || cache.Height != ph)
+                    slideCache[cur] = cache = BuildSlideCache(cur);
+                // whole device pixels, so the picture stays sharp while it moves. No clip path needed: the picture already
+                // has the blade's shape (transparent outside), shifted by dx it matches the shape at the current edge.
+                float dx = (float)Math.Round((edgeX[cur] - target) * renderScale) / renderScale;
+                var st = g.Save();
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                g.CompositingQuality = CompositingQuality.HighSpeed;
+                // only the blade's part of the picture (left of it everything is transparent)
+                int sx = Math.Max(0, (int)Math.Floor((target - C - TB - 2) * renderScale));
+                float lx = sx / renderScale;
+                g.DrawImage(cache, new RectangleF(lx + dx, 0, W - lx, H), new RectangleF(sx, 0, pw - sx, ph), GraphicsUnit.Pixel);
+                g.Restore(st);
+                return;
+            }
+            DrawActiveAt(g, edgeX[cur]);
+        }
+
+        /// <summary>
+        /// The skulls from the player's own game, pale and nearly without colour, behind the blade's content. Prepared once
+        /// for the whole window at the surface's pixel size and drawn 1:1 (the clip is the blade).
+        /// </summary>
+        void DrawBackdrop(Graphics g)
+        {
+            if (backdrop == null) return;
+            int pw = (int)Math.Round(W * renderScale), ph = (int)Math.Round(H * renderScale);
+            if (backdropPrepared == null || backdropPrepared.Width != pw || backdropPrepared.Height != ph)
+            {
+                if (backdropPrepared != null) backdropPrepared.Dispose();
+                backdropPrepared = GameArt.PaleBackdrop(backdrop, pw, ph);
+            }
+            var st = g.Save();
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.CompositingQuality = CompositingQuality.HighSpeed;
+            g.DrawImage(backdropPrepared, new RectangleF(0, 0, W, H), new RectangleF(0, 0, pw, ph), GraphicsUnit.Pixel);
+            g.Restore(st);
+        }
+
+        void DrawActiveAt(Graphics g, float edge)
+        {
+            var p = pages[cur];
+            using (var shape = canvas.RightShape(edge))
+            {
+                var saved = g.Save();
+                g.SetClip(shape);
+                canvas.FillBlade(g, edge, p.C0, p.C1, p.C2, 340, 620, 420);
+                DrawBackdrop(g);
+
+                float cl = edge + 3 + TB + 28;
+                float cw = (W - (pages.Count - 1 - cur) * S - TB - 26) - (cur * S + TB + 28);
+                bool status = !string.IsNullOrEmpty(statusMessage);
+                var hints = new List<BladeHint>
+                {
+                    new BladeHint { Glyphs = new[] { "lb", "rb" }, Text = T.Get("pad_page"), Act = () => SelectPage(cur < pages.Count - 1 ? cur + 1 : 0) },
+                    new BladeHint { Glyphs = new[] { "y" }, Text = T.Get("pad_apply"), Act = SaveAndApply },
+                    new BladeHint { Glyphs = new[] { "b" }, Text = T.Get("pad_close"), Act = CloseWithSound },
+                    new BladeHint { Glyphs = new[] { "a" }, Text = T.Get("pad_select"), Act = () => ActivateFocused() },
+                };
+                canvas.DrawHeadAndFoot(g, edge, cl, cw, p.Title, status ? statusMessage : T.Get("motto"), status, hints, GlyphKind(),
+                    (r, act) => hits.Add(new Hit { R = r, OnClick = act }));
+                DrawRows(g, p, cl, cw);
+                if (p.Side == "start") DrawStartSide(g, cl + SideRows + SideGap, cl + cw);
+                if (p.Side == "info") DrawInfoSide(g, cl + SideRows + SideGap, cl + cw);
+                g.Restore(saved);
+            }
+        }
+
+        void DrawRows(Graphics g, Page p, float cl, float cw)
+        {
+            float listW = p.Side != null ? SideRows : cw;
+            float limit = H - FootH - 12;
+            if (p.Side == "start") limit = H - 84 - 16 - 12;
+            float noteTop = NoteTop(g, p, cw);
+            if (noteTop > 0) limit = Math.Min(limit, noteTop - 12);
+            float avail = limit - RowsTop;
+            int n = p.Rows.Count;
+            float total = n * (RowH + RowGap) - RowGap;
+            bool scroll = total > avail;
+            if (!scroll) p.Scroll = 0;
+            float rowW = scroll ? listW - 12 : listW;
+
+            wheelPage = null;
+            if (!scroll)
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    var r = new RectangleF(cl, RowsTop + i * (RowH + RowGap), rowW, RowH);
+                    var pill = DrawRow(g, p, i, r);
+                    AddRowHits(p, i, r, pill);
+                }
+            }
+            else
+            {
+                // keep the focused row out of the fade zone
+                const int M = 26;
+                float fTop = focus * (RowH + RowGap), fBot = fTop + RowH;
+                if (fTop - M < p.Scroll) p.Scroll = (int)Math.Max(0, fTop - M);
+                if (fBot + M > p.Scroll + avail) p.Scroll = (int)(fBot + M - avail);
+                p.Scroll = (int)Math.Max(0, Math.Min(total - avail, p.Scroll));
+
+                int pad = 4;
+                var pills = new RectangleF[n];
+                // the list is drawn into a bitmap at the real screen resolution (stays sharp at 150 / 200 %)
+                float rs = renderScale;
+                float bw = rowW + pad * 2, bh = avail + pad * 2;
+                using (var bmp = new Bitmap((int)Math.Ceiling(bw * rs), (int)Math.Ceiling(bh * rs), PixelFormat.Format32bppPArgb))
+                {
+                    bmp.SetResolution(96, 96);
+                    using (var bg = Graphics.FromImage(bmp))
+                    {
+                        bg.SmoothingMode = SmoothingMode.AntiAlias;
+                        bg.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                        bg.ScaleTransform(rs, rs);
+                        bg.TranslateTransform(pad, pad - p.Scroll);
+                        for (int i = 0; i < n; i++)
+                            pills[i] = DrawRow(bg, p, i, new RectangleF(0, i * (RowH + RowGap), rowW, RowH));
+                    }
+                    BladeCanvas.FadeEdges(bmp, rs, pad, p.Scroll > 1, p.Scroll + avail < total - 1);
+                    g.DrawImage(bmp, new RectangleF(cl - pad, RowsTop - pad, bw, bh));
+                }
+                for (int i = 0; i < n; i++)
+                {
+                    float y = RowsTop + i * (RowH + RowGap) - p.Scroll;
+                    float top = Math.Max(RowsTop, y), bot = Math.Min(y + RowH, RowsTop + avail);
+                    if (bot - top < 4) continue;
+                    var pill = pills[i];
+                    pill.Offset(cl, RowsTop - p.Scroll);
+                    AddRowHits(p, i, new RectangleF(cl, top, rowW, bot - top), pill);
+                }
+                float tx = cl + listW - 6;
+                using (var track = new SolidBrush(Color.FromArgb(46, 0, 0, 0)))
+                using (var thumb = new SolidBrush(Color.FromArgb(115, 255, 255, 255)))
+                {
+                    BladeCanvas.FillRound(g, track, new RectangleF(tx, RowsTop, 6, avail), 3);
+                    float th = Math.Max(30, avail * avail / total);
+                    float ty = RowsTop + (avail - th) * p.Scroll / (total - avail);
+                    BladeCanvas.FillRound(g, thumb, new RectangleF(tx, ty, 6, th), 3);
+                }
+                wheelPage = p;
+            }
+
+            if (noteTop > 0)
+            {
+                using (var line = new Pen(Color.FromArgb(41, 255, 255, 255)))
+                    g.DrawLine(line, cl, noteTop, cl + cw, noteTop);
+                var nf = Theme.Display(9f, FontStyle.Regular);
+                using (var nb = new SolidBrush(p.NoteColor()))
+                    g.DrawString(p.Note(), nf, nb, new RectangleF(cl, noteTop + 7, cw, H - FootH - noteTop));
+            }
+
+            if (p.Side == "start") DrawStatusLine(g, cl, cw);
+        }
+
+        Page wheelPage;
+
+        float NoteTop(Graphics g, Page p, float cw)
+        {
+            if (p.Note == null) return 0;
+            var text = p.Note();
+            if (string.IsNullOrEmpty(text)) return 0;
+            var sz = g.MeasureString(text, Theme.Display(9f, FontStyle.Regular), (int)cw);
+            return H - FootH - 14 - sz.Height - 8;
+        }
+
+        RectangleF DrawRow(Graphics g, Page p, int i, RectangleF r)
+        {
+            var row = p.Rows[i];
+            return BladeCanvas.DrawRow(g, r, row.Label, row.Value != null ? row.Value() : "", row.Locked ? RowKind.Info : row.Kind,
+                row.Kind == RowKind.Toggle && row.IsOn(), i == focus);
+        }
+
+        /// <summary>Click on a row: focus it and act; on the left half of a value pill step back instead.</summary>
+        void AddRowHits(Page p, int i, RectangleF r, RectangleF pill)
+        {
+            int idx = i;
+            var row = p.Rows[idx];
+            hits.Add(new Hit
+            {
+                R = r,
+                Hand = row.Kind != RowKind.Info,
+                OnPoint = ev =>
+                {
+                    if (focus != idx) { focus = idx; capture = null; sounds.Play("move"); }
+                    float px = ev.X / scale, py = ev.Y / scale;
+                    bool stepper = row.Kind == RowKind.Choice || row.Kind == RowKind.Number;
+                    if (stepper && pill.Contains(px, py) && px < pill.Left + pill.Width / 2) ChangeFocused(-1);
+                    else if (row.Kind != RowKind.Info) ActivateFocused();
+                    Invalidate();
+                },
+            });
+        }
+
+        void DrawStatusLine(Graphics g, float cl, float cw)
+        {
+            string dir = snapshotMode ? Game.SampleDir : this.dir;
+            var f = Theme.Display(9f, FontStyle.Regular);
+            float y = H - 84 - 16;
+            var dim = Color.FromArgb(168, 255, 255, 255);
+            var ok = Color.FromArgb(204, 140, 210, 110);
+            var warnC = Color.FromArgb(230, 255, 150, 90);
+
+            string warning = Warning();
+            string state = warning ?? (check.Tested ? T.Get("info_tested").TrimEnd('.') : T.Get("info_untested").TrimEnd('.'));
+            string ver = pendingUpdate != null ? T.Get("i_upd_avail", pendingUpdate.Version)
+                : updateChecked ? T.Get("st_latest") : T.Get("st_version", Version.Text);
+            string found = T.Get("st_found");
+
+            float wFound = g.MeasureString(found + " ", f).Width;
+            float wState = 13 + g.MeasureString(state, f).Width;
+            float wVer = 13 + g.MeasureString(ver, f).Width;
+            float gap = 22;
+            float pathW = cw - (13 + wFound) - wState - wVer - gap * 2;
+
+            float x = cl;
+            BladeCanvas.DrawDot(g, x, y, ok);
+            using (var b = new SolidBrush(dim)) g.DrawString(found, f, b, x + 13, y);
+            x += 13 + wFound;
+            // game folder: shortened in the middle, full path as tooltip
+            var flags = TextFormatFlags.PathEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+            var pathSize = TextRenderer.MeasureText(g, dir, f, new Size(4000, 30), flags);
+            float pw = Math.Min(pathW, pathSize.Width / (g.DpiX / 96f) + 2);
+            var rect = new RectangleF(x, y, Math.Max(20, pw), 18);
+            using (var pb = new SolidBrush(Color.FromArgb(115, 255, 255, 255)))
+            using (var fmt = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisPath })
+                g.DrawString(dir, f, pb, rect, fmt);
+            hits.Add(new Hit { R = rect, Hand = false, Tip = T.Get("st_folder") + " " + dir });
+            x += rect.Width + gap;
+
+            BladeCanvas.DrawDot(g, x, y, warning != null || !check.Tested ? warnC : ok);
+            using (var b = new SolidBrush(dim)) g.DrawString(state, f, b, x + 13, y);
+            if (warning != null) hits.Add(new Hit { R = new RectangleF(x, y - 2, wState, 20), OnClick = () => SelectPage(pages.Count - 1) });
+            x += wState + gap;
+            BladeCanvas.DrawDot(g, x, y, pendingUpdate != null ? Color.FromArgb(220, BladeCanvas.Accent) : ok);
+            using (var b = new SolidBrush(dim)) g.DrawString(ver, f, b, x + 13, y);
+            if (pendingUpdate != null)
+                hits.Add(new Hit { R = new RectangleF(x, y - 2, wVer, 20), OnClick = () => SelectPage(pages.Count - 1) });
+        }
+
+        /// <summary>A problem with the installation, shown in the status line until it is fixed; null if all is well.</summary>
+        string Warning()
+        {
+            if (!check.Ok) return T.Get("st_problem");
+            if (!File.Exists(Path.Combine(dir, "DDraw.dll")) || !File.Exists(Path.Combine(dir, "dsound.dll"))) return T.Get("st_notinstalled");
+            return null;
+        }
+
+        void DrawStartSide(Graphics g, float x, float right)
+        {
+            var r = new RectangleF(x, RowsTop, right - x, 52);
+            BladeCanvas.DrawBigButton(g, r, "start", T.Get("btn_play"), GlyphKind());
+            hits.Add(new Hit { R = r, OnClick = PlayNow });
+        }
+
+        void DrawInfoSide(Graphics g, float x, float right)
+        {
+            var r = new RectangleF(x, RowsTop, right - x, 66);
+            BladeCanvas.DrawGlass(g, r, 10);
+            var logo = new RectangleF(r.Left + 9, r.Top + 9, 48, 48);
+            if (labsLogo != null)
+            {
+                using (var clip = new GraphicsPath())
+                {
+                    clip.AddEllipse(logo);
+                    var st = g.Save();
+                    g.SetClip(clip, CombineMode.Intersect);
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.DrawImage(labsLogo, logo);
+                    g.Restore(st);
+                }
+            }
+            var tr = new RectangleF(logo.Right + 8, r.Top + 13, r.Right - logo.Right - 16, 20);
+            using (var fmt = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter })
+            {
+                using (var b = new SolidBrush(Color.White)) g.DrawString("BockwurstWilly Labs", Theme.Display(10.5f, FontStyle.Regular), b, tr, fmt);
+                using (var b = new SolidBrush(BladeCanvas.Rgb(0xf0deba))) g.DrawString("bockwurstwilly.github.io", Theme.Display(9f, FontStyle.Regular), b,
+                    new RectangleF(tr.X, tr.Y + 21, tr.Width, 18), fmt);
+            }
+            hits.Add(new Hit { R = r, OnClick = () => Updater.OpenPage("https://bockwurstwilly.github.io/"), Tip = "https://bockwurstwilly.github.io/" });
+        }
+
+        // ------------------------------------------------------------------ navigation
+
+        void SelectPage(int idx)
+        {
+            idx = Math.Max(0, Math.Min(pages.Count - 1, idx));
+            if (idx == cur) return;
+            int old = cur;
+            Bitmap leaving;
+            if (slideCache.TryGetValue(old, out leaving)) { leaving.Dispose(); slideCache.Remove(old); }   // its focus row is reset
+            cur = idx;
+            focus = 0;
+            capture = null;
+            for (int i = 0; i < pages.Count; i++)
+            {
+                if (i < cur) edgeX[i] = TargetEdge(i);
+                else if (i == cur && old > cur) edgeX[i] = TargetEdge(i);
+            }
+            sounds.Play("page");
+            lastChange = DateTime.UtcNow;
+            if (snapshotMode) { for (int i = 0; i < pages.Count; i++) edgeX[i] = TargetEdge(i); }
+            else { sliding = true; animTimer.Start(); }
+            Invalidate();
+        }
+
+        void OnAnimTick(object sender, EventArgs e)
+        {
+            bool moving = false;
+            for (int i = 0; i < pages.Count; i++)
+            {
+                float t = TargetEdge(i);
+                float d = t - edgeX[i];
+                if (Math.Abs(d) < 0.6f) edgeX[i] = t;
+                else { edgeX[i] += d * 0.3f; moving = true; }
+            }
+            if (!moving) { animTimer.Stop(); sliding = false; }
+            Invalidate();
+        }
+
+        void MoveFocus(int d)
+        {
+            capture = null;
+            int n = pages[cur].Rows.Count;
+            if (n == 0) return;
+            int nf = Math.Max(0, Math.Min(n - 1, focus + d));
+            if (nf != focus) { focus = nf; sounds.Play("move"); Invalidate(); }
+        }
+
+        void ChangeFocused(int d)
+        {
+            DropSlideCache();
+            var rows = pages[cur].Rows;
+            if (focus >= rows.Count) return;
+            var row = rows[focus];
+            if (row.Change == null || row.Locked) return;
+            row.Change(d);
+            sounds.Play(row.Kind == RowKind.Toggle ? "toggle" : "value");
+            Invalidate();
+        }
+
+        void ActivateFocused()
+        {
+            DropSlideCache();
+            var rows = pages[cur].Rows;
+            if (focus >= rows.Count) return;
+            var row = rows[focus];
+            if (row.Locked) return;
+            if (row.Activate != null) { sounds.Play("select"); row.Activate(); }
+            else ChangeFocused(+1);
+            Invalidate();
+        }
+
+        void CloseWithSound()
+        {
+            sounds.Play("back");
+            Thread.Sleep(120);
+            Close();
+        }
+
+        // ------------------------------------------------------------------ key capture (Belegung)
+
+        [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
+        [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+
+        /// <summary>DirectInput key code (set-1 scan code, extended keys with bit 7) of a key message.</summary>
+        static int ToDik(Keys vk, bool extended, int scan)
+        {
+            switch (vk)
+            {
+                case Keys.ShiftKey: return (GetAsyncKeyState(0xA1) & 0x8000) != 0 ? 0x36 : 0x2A;
+                case Keys.ControlKey: return (GetAsyncKeyState(0xA3) & 0x8000) != 0 ? 0x9D : 0x1D;
+                case Keys.Menu: return (GetAsyncKeyState(0xA5) & 0x8000) != 0 ? 0xB8 : 0x38;
+            }
+            if (scan == 0) scan = (int)MapVirtualKey((uint)vk, 0);
+            if (scan == 0 || scan > 0x7F) return 0;
+            return scan | (extended ? 0x80 : 0);
+        }
+
+        void Assign(GameKey k)
+        {
+            var a = capture;
+            capture = null;
+            DropSlideCache();
+            if (a == null) return;
+            cfg.Assign(a, k);
+            sounds.Play("toggle");
+            Invalidate();
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            const int WM_KEYDOWN = 0x100, WM_SYSKEYDOWN = 0x104;
+            lastChange = DateTime.UtcNow;
+            if (capture != null && (msg.Msg == WM_KEYDOWN || msg.Msg == WM_SYSKEYDOWN))
+            {
+                var vk = keyData & Keys.KeyCode;
+                if (vk == Keys.Escape) { capture = null; sounds.Play("back"); Invalidate(); return true; }
+                int dik = ToDik(vk, ((long)msg.LParam & (1 << 24)) != 0, (int)(((long)msg.LParam >> 16) & 0xFF));
+                if (dik > 0) Assign(GameKey.Key(dik));
+                return true;
+            }
+            switch (keyData)
+            {
+                case Keys.Up: MoveFocus(-1); return true;
+                case Keys.Down: MoveFocus(+1); return true;
+                case Keys.Left: ChangeFocused(-1); return true;
+                case Keys.Right: ChangeFocused(+1); return true;
+                case Keys.Enter:
+                case Keys.Space: ActivateFocused(); return true;
+                case Keys.PageUp:
+                case Keys.Q: SelectPage(cur - 1); return true;
+                case Keys.PageDown:
+                case Keys.E: SelectPage(cur + 1); return true;
+                case Keys.Escape: CloseWithSound(); return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        Hit HitAt(Point pt)
+        {
+            var p = new PointF(pt.X / scale, pt.Y / scale);
+            for (int i = hits.Count - 1; i >= 0; i--)
+                if (hits[i].R.Contains(p) && (hits[i].OnClick != null || hits[i].OnPoint != null || hits[i].Tip != null))
+                    return hits[i];
+            return null;
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (capture != null)
+            {
+                switch (e.Button)
+                {
+                    case MouseButtons.Left: Assign(GameKey.Button(GameKey.MouseLeft)); return;
+                    case MouseButtons.Right: Assign(GameKey.Button(GameKey.MouseRight)); return;
+                    case MouseButtons.Middle: Assign(GameKey.Button(GameKey.MouseMiddle)); return;
+                    case MouseButtons.XButton1: Assign(GameKey.Button(GameKey.Mouse4)); return;
+                }
+                return;
+            }
+            if (e.Button != MouseButtons.Left) return;
+            var h = HitAt(e.Location);
+            if (h == null) return;
+            if (h.OnPoint != null) h.OnPoint(e);
+            else if (h.OnClick != null) h.OnClick();
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            var h = HitAt(e.Location);
+            Cursor = h != null && h.Hand && (h.OnClick != null || h.OnPoint != null) ? Cursors.Hand : Cursors.Default;
+            string t = h != null ? h.Tip : null;
+            if (t != shownTip)
+            {
+                shownTip = t;
+                if (t == null) tip.Hide(this);
+                else tip.Show(t, this, e.X + 12, e.Y + 22, 6000);
+            }
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            if (wheelPage == null || wheelPage != pages[cur]) return;
+            MoveFocus(e.Delta > 0 ? -1 : 1);
+        }
+
+        // ------------------------------------------------------------------ controller
+
+        void OnPadTick(object sender, EventArgs e)
+        {
+            if (statusMessage != null && DateTime.UtcNow >= statusUntil)
+            {
+                statusMessage = null;
+                DropSlideCache();
+                Invalidate();
+            }
+
+            var st = pads.Poll();
+            if (pads.Kind != activePadKind)
+            {
+                activePadKind = pads.Kind;
+                DropSlideCache();
+                Invalidate();
+            }
+            if (Form.ActiveForm != this || capture != null)
+            {
+                prevButtons = st.Buttons;
+                return;
+            }
+
+            ushort pressed = (ushort)(st.Buttons & ~prevButtons);
+            prevButtons = st.Buttons;
+
+            int ay = st.Has(Pads.DPadUp) || st.LY > 16000 ? -1 : (st.Has(Pads.DPadDown) || st.LY < -16000 ? 1 : 0);
+            int ax = st.Has(Pads.DPadLeft) || st.LX < -16000 ? -1 : (st.Has(Pads.DPadRight) || st.LX > 16000 ? 1 : 0);
+            bool moveY = (ay != 0 && ay != prevAxisY) || (ay != 0 && DateTime.UtcNow >= nextRepeat);
+            bool moveX = (ax != 0 && ax != prevAxisX) || (ax != 0 && DateTime.UtcNow >= nextRepeat);
+            if (ay != prevAxisY || ax != prevAxisX) nextRepeat = DateTime.UtcNow.AddMilliseconds(400);
+            else if (moveY || moveX) nextRepeat = DateTime.UtcNow.AddMilliseconds(110);
+            prevAxisY = ay;
+            prevAxisX = ax;
+
+            if ((pressed & Pads.LB) != 0) SelectPage(cur - 1);
+            if ((pressed & Pads.RB) != 0) SelectPage(cur + 1);
+            if ((pressed & Pads.Y) != 0) SaveAndApply();
+            if ((pressed & Pads.B) != 0) { CloseWithSound(); return; }
+            if ((pressed & Pads.Start) != 0) { PlayNow(); return; }
+            if (moveY) MoveFocus(ay);
+            if (moveX) ChangeFocused(ax);
+            if ((pressed & Pads.A) != 0) ActivateFocused();
+            if (pressed != 0 || moveX || moveY) lastChange = DateTime.UtcNow;
+            PrepareNeighbours();
+        }
+
+        PadKind GlyphKind()
+        {
+            return activePadKind != PadKind.None ? activePadKind : PadKind.Xbox;
+        }
+
+        // ------------------------------------------------------------------ actions
+
+        void ShowStatus(string msg)
+        {
+            DropSlideCache();
+            statusMessage = msg;
+            statusUntil = DateTime.UtcNow.AddSeconds(4);
+            Invalidate();
+        }
 
         bool SaveAll()
         {
@@ -662,10 +1120,15 @@ namespace Blood2HD
             }
             try
             {
-                TakeValues();
+                s.Normalize();
                 s.Save();
                 if (cfg.Exists)
+                {
+                    // only write the speed when it was changed: the game's own slider keeps its exact value otherwise
+                    if (sens != startSens) cfg.MouseScale = sens * SensStep;
                     cfg.Save();
+                }
+                T.SaveLanguage(dir, language);
                 return true;
             }
             catch (Exception ex)
@@ -675,18 +1138,34 @@ namespace Blood2HD
             }
         }
 
-        void Play()
+        void SaveAndApply()
         {
-            if (!SaveAll())
-                return;
+            if (!SaveAll()) return;
+            sounds.Play("apply");
+            // the window is built in one language: a new one takes a restart
+            if (language != startLanguage) { Application.Restart(); return; }
+            ShowStatus(T.Get("st_saved"));
+        }
+
+        void OpenVoodooCpl()
+        {
+            var exe = Path.Combine(dir, "dgVoodooCpl.exe");
+            if (File.Exists(exe) && SaveAll())
+                try { Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = dir }); } catch (Exception) { }
+        }
+
+        public void PlayNow()
+        {
+            if (!SaveAll()) return;
             try
             {
-                // The game needs the foreground at startup. Let it take it, and only hide and close once
-                // its window is in front - going away earlier hands the focus to whatever window was before.
+                if (Opacity > 0) { sounds.Play("play"); Thread.Sleep(350); }
+                // The game needs the foreground at startup. Let it take it, and only hide and close once its window
+                // is in front - going away earlier hands the focus to whatever window was before.
                 NativeMethods.AllowSetForegroundWindow(-1);
                 string fovLog;
                 var game = GameStart.Run(dir, s, out fovLog);
-                try { File.WriteAllText(Path.Combine(dir, PatchDir, "launch.log"), DateTime.Now.ToString("s") + "  " + s.GameResolution + "  " + fovLog + Environment.NewLine); }
+                try { File.WriteAllText(Path.Combine(dir, Game.PatchDir, "launch.log"), DateTime.Now.ToString("s") + "  " + s.GameResolution + "  " + fovLog + Environment.NewLine); }
                 catch (Exception) { }
                 Enabled = false;
                 var until = DateTime.Now.AddSeconds(20);
@@ -699,7 +1178,7 @@ namespace Blood2HD
                         break;
                     }
                     Application.DoEvents();
-                    System.Threading.Thread.Sleep(100);
+                    Thread.Sleep(100);
                 }
                 Close();
             }
@@ -710,64 +1189,256 @@ namespace Blood2HD
             }
         }
 
-        // a warning about the installation stays; everything else is a short confirmation
-        string warning = "";
-
-        void UpdateStatus()
+        /// <summary>Update rule: look for updates each time the launcher starts (if enabled), never in /snapshot.</summary>
+        void MaybeAutoCheckUpdate()
         {
-            if (!check.Ok)
-                warning = T.Get("st_problem");
-            else if (!File.Exists(Path.Combine(dir, "DDraw.dll")) || !File.Exists(Path.Combine(dir, "dsound.dll")))
-                warning = T.Get("st_notinstalled");
-            else
-                warning = "";
-            gameState.Text = !check.Ok ? T.Get("info_untested") : check.Tested ? T.Get("info_tested") : T.Get("info_untested");
-            gameState.ForeColor = check.Ok && check.Tested ? Theme.TextDim : Theme.Warn;
-            ShowWarning();
+            if (!s.UpdateCheck || snapshotMode || Opacity == 0) return;
+            CheckUpdatesAsync(true);
         }
 
-        void ShowWarning()
+        void OnUpdateAction()
         {
-            statusTimer.Stop();
-            status.Text = warning;
-            status.ForeColor = Theme.Warn;
+            if (updateBusy) return;
+            if (pendingUpdate != null)
+            {
+                if (!Updater.CanInstall(dir))
+                {
+                    Updater.OpenPage(pendingUpdate.PageUrl);
+                    return;
+                }
+                if (Game.IsRunning())
+                {
+                    MessageBox.Show(this, T.Get("err_running"), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                if (MessageBox.Show(this, T.Get("upd_confirm", pendingUpdate.Version), Text,
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                    return;
+                var info = pendingUpdate;
+                updateBusy = true;
+                DropSlideCache();
+                updateText = T.Get("i_upd_downloading");
+                Invalidate();
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    try
+                    {
+                        var setup = Updater.Download(info);
+                        RunOnUi(() =>
+                        {
+                            SaveAll();
+                            Updater.StartSetup(setup, dir, T.Language);
+                            Close();
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        RunOnUi(() =>
+                        {
+                            updateBusy = false;
+                            updateText = T.Get("i_upd_err");
+                            Invalidate();
+                            MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        });
+                    }
+                });
+                return;
+            }
+            CheckUpdatesAsync(false);
         }
 
-        void SetStatus(string text, Color color)
+        void RunOnUi(Action a)
         {
-            status.Text = text;
-            status.ForeColor = color;
-            statusTimer.Stop();
-            statusTimer.Start();
+            try
+            {
+                if (!IsDisposed && IsHandleCreated) BeginInvoke(a);
+            }
+            catch (InvalidOperationException) { }
         }
 
+        void CheckUpdatesAsync(bool silent)
+        {
+            updateBusy = true;
+            DropSlideCache();
+            updateText = T.Get("i_upd_checking");
+            Invalidate();
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    var info = Updater.Check();
+                    RunOnUi(() =>
+                    {
+                        DropSlideCache();
+                        updateBusy = false;
+                        updateChecked = true;
+                        pendingUpdate = info;
+                        if (info != null)
+                        {
+                            updateText = Updater.CanInstall(dir) ? T.Get("btn_install_upd", info.Version) : T.Get("btn_open_rel");
+                            ShowStatus(T.Get("i_upd_avail", info.Version));
+                        }
+                        else updateText = T.Get("i_upd_latest", Version.Text);
+                        Invalidate();
+                    });
+                }
+                catch (Exception)
+                {
+                    RunOnUi(() =>
+                    {
+                        updateBusy = false;
+                        DropSlideCache();
+                        updateText = silent ? T.Get("btn_check_upd") : T.Get("i_upd_err");
+                        Invalidate();
+                    });
+                }
+            });
+        }
+
+        /// <summary>Test switch /update: check and install the latest release without a window. 0 = started, 2 = none, 1 = error.</summary>
+        public static int UpdateSilently(string dir)
+        {
+            var log = Path.Combine(Path.GetTempPath(), "Blood2HD_Update.log");
+            try
+            {
+                var info = Updater.Check();
+                if (info == null) { File.WriteAllText(log, "no update"); return 2; }
+                if (!Updater.CanInstall(dir)) { File.WriteAllText(log, "not installed: " + dir); return 1; }
+                var setup = Updater.Download(info);
+                Updater.StartSetup(setup, dir, T.Language);
+                File.WriteAllText(log, "started " + setup + " for " + info.Version);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                File.WriteAllText(log, ex.ToString());
+                return 1;
+            }
+        }
+
+        // ------------------------------------------------------------------ /bench
+
+        /// <summary>
+        /// Test switch: slides through every page like LB/RB and back, renders each animation frame off screen at the
+        /// given scale (as the window would) and returns the time per frame. The window timer runs every 15 ms.
+        /// </summary>
+        public string Bench(float sc, bool cached)
+        {
+            renderScale = sc;
+            sounds.Enabled = false;
+            padTimer.Stop();
+            slideCacheOff = !cached;
+            DropSlideCache();
+            var times = new List<double>();
+            var sw = new Stopwatch();
+            int start = cur;
+            using (var bmp = new Bitmap((int)Math.Round(W * sc), (int)Math.Round(H * sc), PixelFormat.Format32bppPArgb))
+            {
+                bmp.SetResolution(96, 96);
+                var order = Enumerable.Range(1, pages.Count - 1).Concat(Enumerable.Range(0, pages.Count - 1).Reverse()).ToList();
+                foreach (var target in order)
+                {
+                    int old = cur;
+                    if (cached)
+                    {
+                        // what the quiet-time handler does while the user looks at a page (not timed)
+                        if (slideScale != renderScale) { DropSlideCache(); slideScale = renderScale; }
+                        foreach (var i in new[] { old + 1, old - 1 })
+                            if (i >= 0 && i < pages.Count && !slideCache.ContainsKey(i)) slideCache[i] = BuildSlideCache(i);
+                        for (int k = 0; k < pages.Count * 2; k++) PrepareOneStrip();
+                    }
+                    Bitmap leaving;
+                    if (slideCache.TryGetValue(old, out leaving)) { leaving.Dispose(); slideCache.Remove(old); }
+                    cur = target;
+                    focus = 0;
+                    for (int i = 0; i < pages.Count; i++)
+                        if (i < cur || (i == cur && old > cur)) edgeX[i] = TargetEdge(i);
+                    sliding = true;
+                    for (int frame = 0; frame < 60; frame++)
+                    {
+                        bool moving = false;
+                        for (int i = 0; i < pages.Count; i++)
+                        {
+                            float d = TargetEdge(i) - edgeX[i];
+                            if (Math.Abs(d) < 0.6f) edgeX[i] = TargetEdge(i); else { edgeX[i] += d * 0.3f; moving = true; }
+                        }
+                        sw.Restart();
+                        using (var g = Graphics.FromImage(bmp))
+                        {
+                            hits.Clear();
+                            g.ScaleTransform(sc, sc);
+                            Render(g);
+                        }
+                        sw.Stop();
+                        times.Add(sw.Elapsed.TotalMilliseconds);
+                        if (!moving) { sliding = false; break; }
+                    }
+                }
+            }
+            slideCacheOff = false;
+            DropSlideCache();
+            cur = start;
+            for (int i = 0; i < pages.Count; i++) edgeX[i] = TargetEdge(i);
+            times.Sort();
+            return string.Format(CultureInfo.InvariantCulture,
+                "scale {0}, {1}: {2} frames, median {3:0.0} ms, 90 % {4:0.0} ms, max {5:0.0} ms (timer 15 ms)",
+                sc, cached ? "prepared pictures" : "full render (old)", times.Count, times[times.Count / 2], times[times.Count * 9 / 10], times[times.Count - 1]);
+        }
+
+        // ------------------------------------------------------------------ /snapshot
+
+        /// <summary>Scale for /snapshot (1 = 100 %, 2 = 200 %); set by /scale=.</summary>
+        public float SnapshotScale = 1f;
+
+        /// <summary>Renders every page as PNG (window content only, no Windows frame) in controller view.</summary>
         public void Snapshot(string folder)
         {
+            renderScale = SnapshotScale;
             Directory.CreateDirectory(folder);
-            string[] names = { "graphics", "sound", "mouse", "keys", "game", "about" };
+            snapshotMode = true;
+            sounds.Enabled = false;
+            activePadKind = PadKind.Xbox;
+            updateChecked = true;
+            updateText = T.Get("i_upd_latest", Version.Text);
             for (int i = 0; i < pages.Count; i++)
             {
-                ShowPage(i);
-                Refresh();
-                // only the window's content, without the Windows title bar and border (screenshots for GitHub / the website)
-                using (var bmp = new Bitmap(Width, Height))
+                cur = i;
+                for (int k = 0; k < pages.Count; k++) edgeX[k] = TargetEdge(k);
+                focus = pages[i].Rows.Count > 1 ? 1 : 0;
+                using (var bmp = new Bitmap((int)Math.Round(W * renderScale), (int)Math.Round(H * renderScale), PixelFormat.Format32bppArgb))
                 {
-                    DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
-                    var origin = PointToScreen(Point.Empty);
-                    var client = new Rectangle(origin.X - Left, origin.Y - Top, ClientSize.Width, ClientSize.Height);
-                    using (var c = bmp.Clone(client, bmp.PixelFormat))
-                        c.Save(Path.Combine(folder, "launcher_" + names[i] + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+                    bmp.SetResolution(96, 96);
+                    using (var g = Graphics.FromImage(bmp))
+                    {
+                        hits.Clear();
+                        g.ScaleTransform(renderScale, renderScale);
+                        Render(g);
+                    }
+                    bmp.Save(Path.Combine(folder, "launcher_" + pages[i].Name + ".png"), ImageFormat.Png);
                 }
             }
             Close();
         }
 
-    }
-
-    class Choice
-    {
-        public readonly string Value, Label;
-        public Choice(string value, string label) { Value = value; Label = label; }
-        public override string ToString() { return Label; }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                padTimer.Stop(); padTimer.Dispose();
+                animTimer.Stop(); animTimer.Dispose();
+                pads.Dispose();
+                sounds.Dispose();
+                tip.Dispose();
+                if (labsLogo != null) labsLogo.Dispose();
+                if (canvas.LogoImage != null) canvas.LogoImage.Dispose();
+                if (backdrop != null) backdrop.Dispose();
+                if (backdropPrepared != null) backdropPrepared.Dispose();
+                DropSlideCache();
+                foreach (var b in stripCache.Values) b.Dispose();
+                stripCache.Clear();
+                if (backBuffer != null) backBuffer.Dispose();
+            }
+            base.Dispose(disposing);
+        }
     }
 }

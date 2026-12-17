@@ -21,8 +21,8 @@ namespace Blood2HD
     /// <summary>Install / uninstall. Every step logs; any exception aborts before the next step.</summary>
     class Installer
     {
-        public const string PatchDir = "_HDPatch";
-        public const string SetupCopy = "Blood2HD_Setup.exe";
+        public const string PatchDir = Game.PatchDir;
+        public const string SetupCopy = Game.SetupExe;
         const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Blood2HDPatch";
         public const string ShortcutName = "Blood II - HD Launcher.lnk";
         // start menu entry that runs the uninstaller (both languages, so either one is removed again)
@@ -57,6 +57,24 @@ namespace Blood2HD
         readonly Action<string> log;
         public Installer(Action<string> log) { this.log = log; }
 
+        /// <summary>Progress for the setup window: text key of the step and 0..1.</summary>
+        public Action<string, float> Progress;
+        void Step(string key, float f) { if (Progress != null) Progress(key, f); }
+
+        /// <summary>The installed patch version from the Apps &amp; Features entry of this folder, or null.</summary>
+        public static string InstalledVersion(string dir)
+        {
+            if (!IsInstalled(dir)) return null;
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(UninstallKey))
+                    if (k != null && IsInside(k.GetValue("InstallLocation") as string, dir))
+                        return k.GetValue("DisplayVersion") as string ?? "?";
+            }
+            catch (Exception) { }
+            return "?";
+        }
+
         public static bool IsInstalled(string dir)
         {
             return dir != null && (File.Exists(Path.Combine(dir, PatchDir, FilesList)) || File.Exists(Path.Combine(dir, Game.BackupDir, Game.LauncherExe)));
@@ -68,6 +86,7 @@ namespace Blood2HD
         {
             if (Game.IsRunning())
                 throw new InvalidOperationException(T.Get("err_running"));
+            Step("su_step_check", 0.02f);
             var check = Game.Check(dir);
             if (!check.Ok)
                 throw new InvalidOperationException(T.Get("err_check") + "\n" + string.Join("\n", check.Problems));
@@ -91,8 +110,11 @@ namespace Blood2HD
 
             // 2. payload: game\... into the game folder, doc\... into _HDPatch
             var asm = Assembly.GetExecutingAssembly();
-            foreach (var res in asm.GetManifestResourceNames().Where(r => r.StartsWith(Resource)).OrderBy(r => r))
+            var payload = asm.GetManifestResourceNames().Where(r => r.StartsWith(Resource)).OrderBy(r => r).ToList();
+            int done = 0;
+            foreach (var res in payload)
             {
+                Step("su_step_files", 0.05f + 0.75f * done++ / Math.Max(1, payload.Count));
                 var rel = res.Substring(Resource.Length).Replace('/', '\\');
                 string target;
                 if (rel.StartsWith(@"doc\"))
@@ -138,6 +160,7 @@ namespace Blood2HD
             }
 
             // 3. compatibility entries
+            Step("su_step_settings", 0.82f);
             foreach (var e in CompatLayers)
                 SetCompat(Path.Combine(dir, e.Key), e.Value);
             log(T.Get("log_compat"));
@@ -163,24 +186,36 @@ namespace Blood2HD
                 log(T.Get("log_keys"));
             }
 
-            // 5. uninstaller copy, shortcuts, Apps & Features entry
+            // 5. uninstaller copy, HD icon, shortcuts, Apps & Features entry
+            Step("su_step_shortcuts", 0.9f);
             var self = Assembly.GetExecutingAssembly().Location;
             var copy = Path.Combine(dir, PatchDir, SetupCopy);
             Directory.CreateDirectory(Path.GetDirectoryName(copy));
             if (!string.Equals(Path.GetFullPath(self), Path.GetFullPath(copy), StringComparison.OrdinalIgnoreCase))
                 File.Copy(self, copy, true);
             var launcher = Path.Combine(dir, Game.LauncherExe);
-            Shortcut.Create(Path.Combine(dir, ShortcutName), launcher, dir, launcher);
-            if (o.StartMenuShortcut)
+            // the HD icon is made from Caleb in the player's own 1998 launcher (now in the backup); else the EXE's own
+            var icon = launcher;
+            var hdIco = Path.Combine(dir, PatchDir, GameArt.IconFile);
+            if (GameArt.CreateIcon(dir, hdIco)) { icon = hdIco; log(T.Get("log_icon", PatchDir + "\\" + GameArt.IconFile)); }
+            Shortcut.Create(Path.Combine(dir, ShortcutName), launcher, dir, icon);
+            // an update keeps the player's choice: a shortcut they deleted stays away
+            var startLnk = Path.Combine(StartMenuDir(), ShortcutName);
+            var deskLnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), ShortcutName);
+            bool wantStart = o.StartMenuShortcut && (!update || File.Exists(startLnk));
+            bool wantDesk = o.DesktopShortcut && (!update || File.Exists(deskLnk));
+            if (wantStart)
             {
-                Shortcut.Create(Path.Combine(StartMenuDir(), ShortcutName), launcher, dir, launcher);
-                Shortcut.Create(Path.Combine(StartMenuDir(), T.Get("lnk_uninstall") + ".lnk"), copy, dir, launcher, "/uninstall");
+                Shortcut.Create(startLnk, launcher, dir, icon);
+                foreach (var name in UninstallShortcuts) DeleteShortcut(Path.Combine(StartMenuDir(), name), dir);
+                Shortcut.Create(Path.Combine(StartMenuDir(), T.Get("lnk_uninstall") + ".lnk"), copy, dir, icon, "/uninstall");
             }
-            if (o.DesktopShortcut)
-                Shortcut.Create(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), ShortcutName), launcher, dir, launcher);
+            if (wantDesk)
+                Shortcut.Create(deskLnk, launcher, dir, icon);
             log(T.Get("log_shortcuts"));
             File.WriteAllLines(Path.Combine(dir, PatchDir, FilesList), written.Distinct(StringComparer.OrdinalIgnoreCase), Encoding.UTF8);
-            Register(dir);
+            Register(dir, icon);
+            Step("su_step_shortcuts", 1f);
             log(T.Get("log_done"));
         }
 
@@ -227,7 +262,7 @@ namespace Blood2HD
             return Environment.GetFolderPath(Environment.SpecialFolder.Programs);
         }
 
-        static void Register(string dir)
+        static void Register(string dir, string icon)
         {
             using (var k = Registry.CurrentUser.CreateSubKey(UninstallKey))
             {
@@ -235,7 +270,7 @@ namespace Blood2HD
                 k.SetValue("DisplayVersion", Version.Text);
                 k.SetValue("Publisher", "BockwurstWilly");
                 k.SetValue("InstallLocation", dir);
-                k.SetValue("DisplayIcon", Path.Combine(dir, Game.LauncherExe));
+                k.SetValue("DisplayIcon", icon);
                 k.SetValue("UninstallString", "\"" + Path.Combine(dir, PatchDir, SetupCopy) + "\" /uninstall");
                 k.SetValue("NoModify", 1, RegistryValueKind.DWord);
                 k.SetValue("NoRepair", 1, RegistryValueKind.DWord);

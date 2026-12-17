@@ -1,4 +1,4 @@
-﻿Blood II: The Chosen + The Nightmare Levels (GOG) - HD Patch 1.4
+﻿Blood II: The Chosen + The Nightmare Levels (GOG) - HD Patch 1.5
 =================================================================
 
 DEUTSCH
@@ -60,10 +60,18 @@ Spiel
   * Logo-Videos überspringen (Monolith, GT); das Story-Intro bleibt.
   * Sprache des Launchers: Spiel -> Sprache des Launchers (Automatisch = Windows-Sprache, Deutsch, English).
 
+Launcher
+  * Seiten blättern: Bild auf/ab, Q/E, Klick auf einen Streifen oder LB/RB am Controller. Zeilen mit
+    Pfeiltasten, Werte mit links/rechts, Enter/Leertaste oder A wählt, Y übernimmt, B schließt,
+    Start spielt. Tastenbelegung: Zeile wählen, dann die neue Taste oder Maustaste drücken (Esc = abbrechen).
+  * Info: "Beim Start nach Updates suchen" (abschaltbar), Updates installieren, Menütöne an/aus.
+  * Schriftzug und HD-Icon stammen aus dem eigenen Spiel (Startbild in BLOOD2.REZ, Caleb aus dem
+    Original-Launcher) - der Patch selbst enthält keine Spielgrafik.
+
 Hinweise
   * GOG Galaxy "Dateien prüfen/reparieren" stellt den Original-Launcher wieder her -> Setup erneut
     ausführen ("Aktualisieren", Einstellungen bleiben).
-  * Feineinstellungen der Grafik: Launcher -> Grafik -> "dgVoodoo-Einstellungen".
+  * Feineinstellungen der Grafik: Launcher -> Grafik -> dgVoodoo2 -> "Einstellungen".
   * Startet das Spiel nicht: Funk-Headsets mit USB-Empfänger (z. B. Logitech G533) verhindern den
     Start - Empfänger beim Start abziehen, danach wieder einstecken.
   * Startet das Spiel auf dem zweiten Monitor: in autoexec.cfg "CardDesc" "\\.\DISPLAY1" setzen.
@@ -101,6 +109,11 @@ in the launcher. Key bindings, mouse speed and invert in the launcher, stored in
 autoexec.cfg. Presets: "Modern (WASD)" (set on a new install) and "Original (1998)".
 Game: The Nightmare Levels on/off, skip logo videos (the story intro stays).
 Launcher language: Game -> Launcher language (automatic = Windows language, German, English).
+Launcher: Page up/down, Q/E, a click on a strip or LB/RB turn the pages; arrows, Enter/Space or A,
+Y applies, B closes, Start plays. Key bindings: pick the row, then press the new key or mouse
+button (Esc cancels). Info: check for updates at start (can be switched off), install updates,
+menu sounds. The lettering and the HD icon come from your own game (start picture in BLOOD2.REZ,
+Caleb from the original launcher) - the patch itself contains no game artwork.
 Notes: unplug wireless headset USB dongles while the game starts (they stop it from launching);
 second monitor: set "CardDesc" "\\.\DISPLAY1" in autoexec.cfg; Alt+Tab in fullscreen may crash
 (original bug); the NT music fix (AM18.dll) is already part of the GOG release.
@@ -124,6 +137,7 @@ Technical details
     "++3dsoundprovider 7 ++3dsoundprovidername <Miles provider name>" (id 7 = by name; the
     game's ids don't match the providers Miles offers)
   * BloodHD.ini: the launcher's own choices
+  * _HDPatch\blood2-hd.ico: HD icon made at install time from the original launcher's picture
   * HKCU ...\AppCompatFlags\Layers: Client.exe "~ HIGHDPIAWARE", BLOOD2.EXE none (GOG's values
     saved in _HDPatch_Backup\compat.txt and restored on uninstall)
   * Monolith.smk, Gti.smk: moved to _HDPatch_Backup\movies when skipped
@@ -146,5 +160,10 @@ Lizenz / license
   Icon, Breitbild-Fix als eigener Schalter (ab Werk aus) / launcher and setup in a 1998 look (own
   window frame, tick boxes, group frames), new icon, the widescreen fix is a switch of its own (off
   by default).
+  1.5: Launcher und Setup mit gleitenden Seiten in den Farben des Spielmenüs, Original-Schriftzug und
+  HD-Icon aus dem eigenen Spiel, Bedienung auch per Controller, Menütöne, Update-Suche beim Start,
+  Tastenbelegung direkt in der Zeile / launcher and setup with sliding pages in the colours of the
+  game's menu, the original lettering and an HD icon from your own game, controller support, menu
+  sounds, update check at start, key bindings right in the row.
 
 Blood II: The Chosen (c) 1998 Monolith Productions. This patch contains no game files.

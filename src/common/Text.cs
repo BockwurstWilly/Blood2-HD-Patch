@@ -5,7 +5,7 @@ namespace Blood2HD
 {
     static class Version
     {
-        public const string Text = "1.4";
+        public const string Text = "1.5";
     }
 
     /// <summary>
@@ -39,6 +39,8 @@ namespace Blood2HD
             ini.Save();
         }
 
+        public static string Format(string key, params object[] args) { return Get(key, args); }
+
         public static string Get(string key, params object[] args)
         {
             string[] pair;
@@ -67,7 +69,7 @@ namespace Blood2HD
             { "nav_audio", new[] { "Ton", "Sound" } },
             { "nav_mouse", new[] { "Maus", "Mouse" } },
             { "nav_game", new[] { "Spiel", "Game" } },
-            { "nav_info", new[] { "Info", "About" } },
+            { "nav_info", new[] { "Info", "Info" } },
             { "motto", new[] { "„Ich lebe, ich liebe, ich töte – ich bin zufrieden.“", "\"I live, I love, I slay, and I am content.\"" } },
             { "btn_play", new[] { "SPIELEN", "PLAY" } },
             { "btn_apply", new[] { "Übernehmen", "Apply" } },
@@ -119,7 +121,7 @@ namespace Blood2HD
             { "spk_surround", new[] { "Surround", "Surround" } },
             { "spk_51", new[] { "5.1 Surround", "5.1 surround" } },
             { "spk_71", new[] { "7.1 Surround", "7.1 surround" } },
-            { "au_open", new[] { "Windows-Sound …", "Windows sound …" } },
+            { "au_open", new[] { "Windows-Sound", "Windows sound" } },
             { "au_volume", new[] { "Lautstärken und Musik: im Spiel unter Optionen.", "Volume and music: in the game's options." } },
 
             // mouse & keyboard
@@ -154,7 +156,7 @@ namespace Blood2HD
             { "lang_auto", new[] { "Automatisch", "Automatic" } },
             { "info_open", new[] { "Spielordner öffnen", "Open game folder" } },
             { "info_readme", new[] { "Liesmich", "Readme" } },
-            { "info_uninstall", new[] { "HD-Patch entfernen …", "Remove HD patch …" } },
+            { "info_uninstall", new[] { "HD-Patch entfernen", "Remove HD patch" } },
 
             // status / errors
             { "st_saved", new[] { "Einstellungen gespeichert.", "Settings saved." } },
@@ -204,6 +206,79 @@ namespace Blood2HD
             { "log_restore", new[] { "wiederhergestellt: {0}", "restored: {0}" } },
             { "log_leftover", new[] { "Ordner {0} konnte nicht entfernt werden ({1}) – später von Hand löschen.", "Folder {0} could not be removed ({1}) - delete it later by hand." } },
             { "log_uninstalled", new[] { "HD-Patch entfernt.", "HD patch removed." } },
+            { "log_icon", new[] { "Icon aus dem Original-Launcher erstellt: {0}", "Icon made from the original launcher: {0}" } },
+
+            // blade launcher
+            { "credits", new[] { Theme.Credits, Theme.Credits } },
+            { "title", new[] { "Blood II: The Chosen – HD Launcher", "Blood II: The Chosen - HD Launcher" } },
+            { "nav_start", new[] { "Start", "Home" } },
+            { "nav_bind", new[] { "Belegung", "Bindings" } },
+            { "pad_page", new[] { "Seite", "Page" } },
+            { "pad_apply", new[] { "Übernehmen", "Apply" } },
+            { "pad_close", new[] { "Schließen", "Close" } },
+            { "pad_select", new[] { "Wählen", "Select" } },
+            { "st_found", new[] { "Spiel gefunden", "Game found" } },
+            { "st_folder", new[] { "Spielordner:", "Game folder:" } },
+            { "st_latest", new[] { "Version aktuell", "Up to date" } },
+            { "st_version", new[] { "HD-Patch v{0}", "HD patch v{0}" } },
+            { "gfx_wide_row", new[] { "Breitbild-Fix (Hor+)", "Widescreen fix (Hor+)" } },
+            { "gfx_wide_na", new[] { "nur auf Breitbild-Monitoren", "widescreen monitors only" } },
+            { "gfx_fov_off", new[] { "90° (nur mit Breitbild-Fix)", "90° (widescreen fix only)" } },
+            { "act_open", new[] { "Öffnen", "Open" } },
+            { "act_remove", new[] { "Entfernen", "Remove" } },
+            { "au_eax_short", new[] { "EAX", "EAX" } },
+            { "mo_sens_na", new[] { "erst nach dem ersten Spielstart", "after the first game start" } },
+            { "keys_layout", new[] { "Vorlage", "Layout" } },
+            { "keys_custom", new[] { "Eigene", "Custom" } },
+            { "keys_capture", new[] { "Taste drücken …", "Press a key …" } },
+            { "keys_none", new[] { "–", "–" } },
+            { "s_sounds", new[] { "Menütöne", "Menu sounds" } },
+            { "i_upd_auto", new[] { "Beim Start nach Updates suchen", "Check for updates at start" } },
+            { "i_upd_row", new[] { "Updates", "Updates" } },
+            { "i_upd_checking", new[] { "Suche …", "Checking …" } },
+            { "i_upd_idle", new[] { "Version {0}", "Version {0}" } },
+            { "i_upd_latest", new[] { "Aktuell (v{0})", "Up to date (v{0})" } },
+            { "i_upd_avail", new[] { "Update {0} verfügbar", "Update {0} available" } },
+            { "i_upd_downloading", new[] { "Lädt …", "Downloading …" } },
+            { "i_upd_err", new[] { "Keine Verbindung – erneut", "No connection – retry" } },
+            { "btn_check_upd", new[] { "Jetzt suchen", "Check now" } },
+            { "btn_install_upd", new[] { "{0} installieren", "Install {0}" } },
+            { "btn_open_rel", new[] { "Seite öffnen", "Open page" } },
+            { "upd_confirm", new[] { "HD-Patch {0} jetzt installieren?\nDer Launcher schließt sich und öffnet sich danach wieder.", "Install HD patch {0} now?\nThe launcher closes and opens again afterwards." } },
+            { "upd_noasset", new[] { "Das Release enthält kein Setup.", "The release has no setup." } },
+            { "upd_nosha", new[] { "Das Release enthält keine Prüfsumme.", "The release has no checksum." } },
+            { "upd_badsha", new[] { "Die Prüfsumme des Downloads stimmt nicht.", "The download's checksum does not match." } },
+            { "i_patch", new[] { "Blood II HD von BockwurstWilly", "Blood II HD by BockwurstWilly" } },
+            { "i_license", new[] { "Lizenz: PolyForm Noncommercial 1.0.0", "License: PolyForm Noncommercial 1.0.0" } },
+            { "i_thirdparty", new[] { "dgVoodoo2 von Dege · DSOAL und OpenAL Soft von Chris Robinson · dinputto8 von Elisha Riedlinger\nDank an AlphaYellow und die PCGamingWiki-Community", "dgVoodoo2 by Dege · DSOAL and OpenAL Soft by Chris Robinson · dinputto8 by Elisha Riedlinger\nThanks to AlphaYellow and the PCGamingWiki community" } },
+            { "i_game", new[] { "Spiel: {0}", "Game: {0}" } },
+
+            // blade setup
+            { "su_page", new[] { "Setup", "Setup" } },
+            { "su_log", new[] { "Protokoll", "Log" } },
+            { "su_log_empty", new[] { "Noch nichts geschehen.", "Nothing done yet." } },
+            { "su_dir", new[] { "Spielordner", "Game folder" } },
+            { "su_change", new[] { "Ändern …", "Change …" } },
+            { "su_logos_row", new[] { "Logo-Videos überspringen", "Skip logo videos" } },
+            { "su_keys_row", new[] { "Moderne Belegung (WASD)", "Modern bindings (WASD)" } },
+            { "su_st_nogame", new[] { "Spiel nicht gefunden", "Game not found" } },
+            { "su_st_invalid", new[] { "Kein Blood-II-Ordner:", "Not a Blood II folder:" } },
+            { "su_st_untested", new[] { "nicht getestete Version", "untested version" } },
+            { "su_st_new", new[] { "Neu: HD-Patch {0}", "New: HD patch {0}" } },
+            { "su_st_update", new[] { "Installiert: {0} → {1}", "Installed: {0} → {1}" } },
+            { "su_st_same", new[] { "Installiert: {0}", "Installed: {0}" } },
+            { "su_title_done", new[] { "Fertig", "Done" } },
+            { "su_title_removed", new[] { "Entfernt", "Removed" } },
+            { "su_title_failed", new[] { "Fehler", "Error" } },
+            { "su_done_install", new[] { "HD-Patch {0} ist installiert.", "HD patch {0} is installed." } },
+            { "su_done_update", new[] { "HD-Patch auf {0} aktualisiert.", "HD patch updated to {0}." } },
+            { "su_done_play", new[] { "Start über „Blood II - HD Launcher“ oder wie gewohnt über GOG Galaxy.", "Start with \"Blood II - HD Launcher\" or from GOG Galaxy as usual." } },
+            { "su_open_launcher", new[] { "LAUNCHER", "LAUNCHER" } },
+            { "su_back", new[] { "ZURÜCK", "BACK" } },
+            { "su_step_check", new[] { "Spiel prüfen …", "Checking the game …" } },
+            { "su_step_files", new[] { "Dateien kopieren …", "Copying files …" } },
+            { "su_step_settings", new[] { "Einstellungen …", "Settings …" } },
+            { "su_step_shortcuts", new[] { "Verknüpfungen …", "Shortcuts …" } },
         };
     }
 }

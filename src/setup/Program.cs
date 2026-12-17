@@ -8,6 +8,7 @@ namespace Blood2HD
 {
     /// <summary>
     /// Blood2HD_Setup.exe [/install | /uninstall] [/dir="..."] [/silent] [/nodesktop] [/nostartmenu] [/logos] [/origkeys]
+    /// [/lang=de|en] [/waitpid=N /restart] (update from the launcher) [/snapshot=&lt;folder&gt; [/scale=2]] (test)
     /// Without /install or /uninstall the setup window opens.
     /// </summary>
     static class Program
@@ -34,11 +35,24 @@ namespace Blood2HD
 
         static int Run(string[] args)
         {
+            // without this Windows renders at 96 dpi and stretches the bitmap (blurry at 150 / 200 %)
+            BladeDpi.Enable();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            bool silent = Has(args, "/silent");
+            var lang = Arg(args, "/lang=");
+            if (lang != null) T.SetLanguage(lang);
+
+            // update from the launcher: wait until it has closed (at most a minute)
+            int waitPid;
+            if (int.TryParse(Arg(args, "/waitpid=") ?? "", out waitPid))
+            {
+                try { using (var p = Process.GetProcessById(waitPid)) p.WaitForExit(60000); }
+                catch (Exception) { }
+            }
+            bool silent = Has(args, "/silent"), restart = Has(args, "/restart");
             bool install = Has(args, "/install"), uninstall = Has(args, "/uninstall");
             var dir = Arg(args, "/dir=") ?? Game.FindInstallDir();
+            if (lang == null && dir != null) T.LoadLanguage(dir);
 
             // the uninstaller lives in the folder it deletes: continue from a temporary copy
             // (compare folder names, not paths: 8.3 short names would defeat a path comparison)
@@ -67,11 +81,19 @@ namespace Blood2HD
                             inst.Install(dir, Options(args));
                         else
                             inst.Uninstall(dir);
+                        if (install && restart)
+                        {
+                            var launcher = Path.Combine(dir, Game.LauncherExe);
+                            if (File.Exists(launcher))
+                                Process.Start(new ProcessStartInfo(launcher) { WorkingDirectory = dir, UseShellExecute = false });
+                        }
                         return 0;
                     }
                     catch (Exception ex)
                     {
                         w.WriteLine("!! " + ex);
+                        if (restart)
+                            MessageBox.Show(ex.Message + "\n\nLog: " + logPath, T.Get("su_title"), MessageBoxButtons.OK, MessageBoxIcon.Error);
                         return 1;
                     }
                 }
@@ -96,26 +118,26 @@ namespace Blood2HD
             }
 
             var form = new SetupForm(dir);
-            if (install && dir != null)
+            var snap = Arg(args, "/snapshot=");
+            if (snap != null)
+            {
+                // test switch: render every state of the setup window as PNG without showing it
+                float sc;
+                if (!float.TryParse(Arg(args, "/scale=") ?? "1", System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out sc)) sc = 1;
+                form.Opacity = 0;
+                form.ShowInTaskbar = false;
+                form.Shown += (o, e) => form.BeginInvoke(new Action(() => { form.SaveSnapshots(snap, Math.Max(0.5f, Math.Min(4f, sc))); form.Close(); }));
+            }
+            else if (install && dir != null)
                 form.Shown += (o, e) => form.BeginInvoke(new Action(() => AutoInstall(form, args)));
             Application.Run(form);
             return 0;
         }
 
-        // restarted elevated with /install: run the installation right away with the chosen options
+        // restarted elevated with /install: run the installation right away with the chosen options, in the window
         static void AutoInstall(SetupForm form, string[] args)
         {
-            var dir = Arg(args, "/dir=");
-            try
-            {
-                new Installer(_ => { }).Install(dir, Options(args));
-                MessageBox.Show(form, T.Get("su_success"), form.Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(form, ex.Message, form.Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            form.Close();
+            form.StartInstall(Options(args));
         }
 
         static InstallOptions Options(string[] args)
